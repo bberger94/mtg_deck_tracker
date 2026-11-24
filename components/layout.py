@@ -79,7 +79,7 @@ def build_app_layout(available_decks, available_branches):
         ], className='git-section merge-sidebar'),
 
         html.Details([
-            html.Summary("Other actions"),
+            html.Summary("Additional Actions"),
             html.Div([
                 html.Label("Delete Branch", htmlFor="delete-branch-selector", className="fw-bold"),
                 dcc.Dropdown(id='delete-branch-selector', placeholder='Select a branch'),
