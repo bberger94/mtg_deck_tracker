@@ -56,6 +56,36 @@ def get_grouped_deck_data(deck_file_path):
             add_row(key, card, removed, 'deleted')
     return grouped
 
+def restore_deleted_card(deck_file_path, card_name, is_commander=False):
+    """Restore one missing copy from HEAD, keeping its printing and tags."""
+    committed = git_manager.get_committed_deck(deck_file_path)
+    if committed is None:
+        return False, "No committed deck to restore from."
+    baseline = parser.parse_deck_text(committed)['mainboard']
+    originals = [card for i, card in enumerate(baseline)
+                 if card['name'].casefold() == card_name.casefold() and (i == 0) == is_commander]
+    if not originals:
+        return False, "Card not found in the committed deck."
+    deck = parser.parse_deck(deck_file_path)
+    mainboard = deck['mainboard']
+    matches = [card for i, card in enumerate(mainboard)
+               if card['name'].casefold() == card_name.casefold() and (i == 0) == is_commander]
+    if sum(c['qty'] for c in matches) >= sum(c['qty'] for c in originals):
+        return False, "No deleted copies remain to restore."
+    if not mainboard and not is_commander:
+        return False, "Restore the commander first, then restore other cards."
+    if matches:
+        matches[0]['qty'] += 1
+    else:
+        restored = dict(originals[0], qty=1)
+        if is_commander:
+            mainboard.insert(0, restored)
+        else:
+            mainboard.append(restored)
+    _write_deck(deck_file_path, deck)
+    return True, f"Restored 1x {card_name}."
+
+
 def _write_deck(file_path, deck_data):
     lines = []
     for card in deck_data.get("mainboard", []):

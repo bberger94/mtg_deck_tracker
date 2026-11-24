@@ -71,6 +71,44 @@ class GitActionsTest(unittest.TestCase):
         self.assertEqual(self.deck.read_text(), 'second change\n')
         self.assertFalse(self.repo.is_dirty())
 
+    def test_commit_graph_includes_divergence_and_merge(self):
+        from components.git_graph import build_commit_graph
+        from urllib.parse import unquote
+        import xml.etree.ElementTree as ET
+        active = self.repo.active_branch.name
+        self.repo.git.checkout('-b', 'feature')
+        feature = Path(self.path, 'feature.txt')
+        feature.write_text('feature')
+        self.repo.index.add(['feature.txt'])
+        feature_commit = self.repo.index.commit('Add feature')
+        self.repo.git.checkout(active)
+        self.commit('main change\n')
+        # Feature must appear even before it is merged into HEAD.
+        self.assertIn(feature_commit.hexsha, [c['sha'] for c in gm.get_commit_graph(self.path)])
+        self.repo.git.merge('--no-ff', 'feature', '-m', 'Merge feature')
+        graph = gm.get_commit_graph(self.path)
+        self.assertTrue(graph[0]['is_head'])
+        self.assertEqual(len(graph[0]['parents']), 2)
+        self.assertIn(active, graph[0]['refs'])
+        positions = {c['sha']: i for i, c in enumerate(graph)}
+        for commit in graph:
+            for parent in commit['parents']:
+                self.assertGreater(positions[parent], positions[commit['sha']])
+        diagram = build_commit_graph(graph)
+        svg = ET.fromstring(unquote(diagram.children[0].src.split(',', 1)[1]))
+        circles = svg.findall('{http://www.w3.org/2000/svg}circle')
+        self.assertGreater(len({c.attrib['cx'] for c in circles}), 1)
+        self.assertTrue(svg.findall('{http://www.w3.org/2000/svg}path'))
+        self.repo.git.checkout('--detach', self.repo.head.commit.hexsha)
+        self.assertTrue(gm.get_commit_graph(self.path)[0]['is_head'])
+
+    def test_empty_commit_graph(self):
+        from components.git_graph import build_commit_graph
+        with tempfile.TemporaryDirectory() as path:
+            git.Repo.init(path)
+            self.assertEqual(gm.get_commit_graph(path), [])
+        self.assertIn('No commits', build_commit_graph([]).children)
+
 
 if __name__ == '__main__':
     unittest.main()

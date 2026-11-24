@@ -7,6 +7,7 @@ import dash_bootstrap_components as dbc
 from config import DECK_REPO_PATH
 from services import deck_manager, git_manager
 from components import layout
+from components.git_graph import build_commit_graph
 
 # Initialize Dash with a clean Bootstrap theme (LUX)
 app = dash.Dash(__name__, external_stylesheets=[dbc.themes.LUX])
@@ -85,7 +86,9 @@ def manage_branches(selected_deck, create_clicks, selected_branch, action_refres
      Output('bulk-add-textarea', 'value'),
      Output('set-cmdr-input', 'value'),
      Output('add-card-input', 'value'),
-     Output('deck-card-count', 'children')],
+     Output('deck-card-count', 'children'),
+     Output('deck-added-count', 'children'),
+     Output('deck-removed-count', 'children')],
     [Input('branch-selector', 'value'),
      Input('git-action-refresh', 'data'),
      Input('commit-btn', 'n_clicks'),
@@ -95,6 +98,7 @@ def manage_branches(selected_deck, create_clicks, selected_branch, action_refres
      Input('submit-cmdr-btn', 'n_clicks'),
      Input('add-card-btn', 'n_clicks'),  # <-- Added Add Button Input
      Input({'type': 'delete-card-btn', 'index': ALL}, 'n_clicks'),
+     Input({'type': 'restore-card-btn', 'index': ALL}, 'n_clicks'),
      Input('sort-selector', 'value'),
      Input('deck-selector', 'value')],
     [State('commit-msg-input', 'value'),
@@ -104,9 +108,9 @@ def manage_branches(selected_deck, create_clicks, selected_branch, action_refres
      State('merge-branch-selector', 'value'),
      State('add-card-input', 'value')]   # <-- Added Search Bar State
 )
-def update_deck_and_commit(selected_branch, action_refresh, commit_clicks, merge_clicks, bulk_clicks, remove_all_clicks, cmdr_clicks, add_card_clicks, delete_clicks, sort_by, selected_deck, commit_msg, bulk_add_text, change_cmdr_name, new_branch_name, merge_branch_name, add_card_name):
+def update_deck_and_commit(selected_branch, action_refresh, commit_clicks, merge_clicks, bulk_clicks, remove_all_clicks, cmdr_clicks, add_card_clicks, delete_clicks, restore_clicks, sort_by, selected_deck, commit_msg, bulk_add_text, change_cmdr_name, new_branch_name, merge_branch_name, add_card_name):
     if not selected_branch or not selected_deck:
-        return "Please select both a deck and a branch.", "status-banner status-warning", [], "", "", "", "", "", 0
+        return "Please select both a deck and a branch.", "status-banner status-warning", [], "", "", "", "", "", 0, "+0", "-0"
 
     deck_path = os.path.join(DECK_REPO_PATH, selected_deck)
     deck_file_path = os.path.join(deck_path, "deck.txt")
@@ -136,13 +140,20 @@ def update_deck_and_commit(selected_branch, action_refresh, commit_clicks, merge
             return no_update
         card_to_delete = triggered_id.get('index')
         success, msg = deck_manager.remove_card_from_deck(deck_file_path, card_to_delete)
+    elif isinstance(triggered_id, dict) and triggered_id.get('type') == 'restore-card-btn':
+        if not ctx.triggered[0].get('value'):
+            return no_update
+        card_name, is_commander = json.loads(triggered_id['index'])
+        success, msg = deck_manager.restore_deleted_card(deck_file_path, card_name, is_commander)
+        if not success:
+            msg = f"Warning: {msg}"
     elif triggered_id == 'sort-selector':
         msg = f"Deck sorted by {sort_by}."
 
     banner_class = "status-banner status-warning" if ("Warning" in msg or "Error" in msg or "Not" in msg or "Failed" in msg or "conflict" in msg) else "status-banner status-success"
 
     if not os.path.exists(deck_file_path):
-        return msg, banner_class, [html.Div(f"Error: {deck_file_path} not found.")], "", "", "", "", "", 0
+        return msg, banner_class, [html.Div(f"Error: {deck_file_path} not found.")], "", "", "", "", "", 0, "+0", "-0"
 
     grouped_cards = deck_manager.get_grouped_deck_data(deck_file_path)
     columns = layout.build_deck_columns(grouped_cards, sort_by=sort_by)
@@ -158,7 +169,9 @@ def update_deck_and_commit(selected_branch, action_refresh, commit_clicks, merge
     reset_add_card = "" if triggered_id == 'add-card-btn' else (add_card_name or "")
 
     card_count = sum(card['qty'] for cards in grouped_cards.values() for card in cards if card.get('change') != 'deleted')
-    return msg, banner_class, columns, commander_src, reset_commit, reset_bulk, reset_cmdr, reset_add_card, card_count
+    added_count = sum(c.get('added_qty', 0) for cards in grouped_cards.values() for c in cards if c.get('change') != 'deleted')
+    removed_count = sum(c['qty'] for cards in grouped_cards.values() for c in cards if c.get('change') == 'deleted')
+    return msg, banner_class, columns, commander_src, reset_commit, reset_bulk, reset_cmdr, reset_add_card, card_count, f"+{added_count}", f"-{removed_count}"
 
 @app.callback(
     Output("bulk-add-modal", "is_open"),
@@ -331,7 +344,8 @@ def refresh_git_panel(workspace_class, deck_display, refresh, deck):
         graph, commits, diff = git_manager.get_history(path)
         active = git_manager.get_active_branch(path)
         branches = [{'label': b, 'value': b} for b in git_manager.get_branches(path) if b != active]
-        return graph, branches, None, commits, None
+        diagram = build_commit_graph(git_manager.get_commit_graph(path))
+        return diagram, branches, None, commits, None
     except Exception as exc:
         return f'Unable to load history: {exc}', [], None, [], None
 

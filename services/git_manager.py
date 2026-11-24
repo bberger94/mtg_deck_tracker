@@ -176,3 +176,22 @@ def get_committed_deck(deck_file_path):
         return (repo.head.commit.tree / os.path.basename(deck_file_path)).data_stream.read().decode('utf-8')
     except KeyError:
         return ''  # The working deck file has not been committed yet.
+
+
+def get_commit_graph(deck_path, limit=100):
+    """Return topological commits and local/remote/tag labels across all refs."""
+    repo = get_deck_repo(deck_path)
+    if not repo or not repo.head.is_valid():
+        return []
+    refs = {}
+    for ref in repo.references:
+        refs.setdefault(ref.commit.hexsha, []).append(ref.name)
+    head = repo.head.commit.hexsha
+    shas = repo.git.rev_list('--all', 'HEAD', '--topo-order', f'--max-count={limit}').splitlines()
+    return [{
+        'sha': commit.hexsha,
+        'parents': [parent.hexsha for parent in commit.parents],
+        'summary': commit.summary,
+        'refs': sorted(refs.get(commit.hexsha, [])),
+        'is_head': commit.hexsha == head,
+    } for commit in (repo.commit(sha) for sha in shas)]

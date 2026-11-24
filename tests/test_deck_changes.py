@@ -44,7 +44,7 @@ class DeckChangesTest(unittest.TestCase):
         rendered_rows = [row for column in columns for row in column.children[1].children]
         for row in rendered_rows:
             if 'card-deleted' in row.className:
-                self.assertFalse(any(getattr(c, 'className', '') == 'delete-btn' for c in row.children))
+                self.assertTrue(any('restore-btn' in getattr(c, 'className', '') for c in row.children))
 
     def test_staged_changes_still_highlight_until_commit(self):
         self.path.write_text(COMMANDER + '6 Forest (TST) 2\n' + SPELL)
@@ -77,6 +77,47 @@ class DeckChangesTest(unittest.TestCase):
         self.repo.git.checkout(original)
         self.assertEqual(len(self.rows()), 3)
         self.assertTrue(all(not r['change'] for r in self.rows()))
+
+    def test_restore_one_copy_at_a_time_and_prevent_over_restoring(self):
+        self.path.write_text(COMMANDER + '2 Forest (TST) 2\n')
+        self.assertTrue(deck_manager.restore_deleted_card(str(self.path), 'Forest')[0])
+        removed = next(c for c in self.rows() if c['name'] == 'Forest' and c['change'] == 'deleted')
+        self.assertEqual(removed['qty'], 1)
+        self.assertTrue(deck_manager.restore_deleted_card(str(self.path), 'Forest')[0])
+        self.assertFalse(deck_manager.restore_deleted_card(str(self.path), 'Forest')[0])
+        self.assertTrue(deck_manager.restore_deleted_card(str(self.path), 'Spell')[0])
+        self.assertTrue(all(not c['change'] for c in self.rows()))
+
+    def test_restore_commander_first_after_clear(self):
+        self.path.write_text('')
+        self.assertFalse(deck_manager.restore_deleted_card(str(self.path), 'Spell')[0])
+        self.assertTrue(deck_manager.restore_deleted_card(str(self.path), 'Commander', True)[0])
+        self.assertTrue(self.path.read_text().startswith(COMMANDER))
+        self.assertTrue(deck_manager.restore_deleted_card(str(self.path), 'Spell')[0])
+
+    def test_restoration_preserves_printing_tags_and_sideboard(self):
+        self.path.write_text(COMMANDER + '1 Spell (OLD) 37 *F*\nSIDEBOARD:\n2 Side Card (SET) 8\n')
+        self.repo.index.add(['deck.txt'])
+        self.repo.index.commit('Save foil printing')
+        self.path.write_text(COMMANDER + 'SIDEBOARD:\n2 Side Card (SET) 8\n')
+        self.assertTrue(deck_manager.restore_deleted_card(str(self.path), 'Spell')[0])
+        self.assertIn('1 Spell (OLD) 37 *F*', self.path.read_text())
+        self.assertIn('SIDEBOARD:\n2 Side Card (SET) 8', self.path.read_text())
+
+    def test_footer_counts_track_restoration_and_commit(self):
+        import inspect
+        from types import SimpleNamespace
+        import app
+        self.path.write_text(COMMANDER + '2 Forest (TST) 2\n1 New Card (TST) 4\n')
+        args = {name: None for name in inspect.signature(app.update_deck_and_commit).parameters}
+        args.update(selected_deck=self.path.parent.name, selected_branch=self.repo.active_branch.name, sort_by='name')
+        with patch.object(app, 'DECK_REPO_PATH', str(self.path.parent.parent)), patch.object(app, 'ctx', SimpleNamespace(triggered_id=None)):
+            self.assertEqual(app.update_deck_and_commit(**args)[-3:], (4, '+1', '-3'))
+            self.assertTrue(deck_manager.restore_deleted_card(str(self.path), 'Spell')[0])
+            self.assertEqual(app.update_deck_and_commit(**args)[-3:], (5, '+1', '-2'))
+            self.repo.index.add(['deck.txt'])
+            self.repo.index.commit('Save edits')
+            self.assertEqual(app.update_deck_and_commit(**args)[-3:], (5, '+0', '-0'))
 
 
 if __name__ == '__main__':

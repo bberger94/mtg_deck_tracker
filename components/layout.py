@@ -45,26 +45,22 @@ def build_app_layout(available_decks, available_branches):
             dbc.Button('Commit', id='commit-btn', n_clicks=0, color="primary", className="ms-2")
         ], className='d-flex'),
 
-        html.H3("History", className="git-section-title"),
-        html.Pre(id='git-graph', className='git-output'),
-        html.Div([
-            html.Span('Added', className='change-key change-key-added'),
-            html.Span('Deleted', className='change-key change-key-deleted'),
-        ], className='change-legend'),
+        html.H3("Git graph", className="git-section-title"),
+        html.Div(id='git-graph', className='git-graph', role='region', tabIndex=0, **{'aria-label': 'Commit graph, newest first'}),
 
-        html.Label("Merge Branch", htmlFor="merge-branch-selector", className="fw-bold mb-1 mt-3"),
-        html.Div([
-            dcc.Dropdown(
-                id='merge-branch-selector',
-                placeholder="Select branch to merge into current...",
-                clearable=False,
-                className="flex-grow-1"
-            ),
-            dbc.Button('Merge', id='merge-btn', n_clicks=0, color="warning", className="ms-2")
-        ], className='d-flex mb-4'),
         html.Details([
             html.Summary("Branch & undo actions"),
             html.Div([
+                html.Label("Merge Branch", htmlFor="merge-branch-selector", className="fw-bold mb-1 mt-3"),
+                html.Div([
+                    dcc.Dropdown(
+                        id='merge-branch-selector',
+                        placeholder="Select branch to merge into current...",
+                        clearable=False,
+                        className="flex-grow-1"
+                    ),
+                    dbc.Button('Merge', id='merge-btn', n_clicks=0, color="warning", className="ms-2")
+                ], className='d-flex mb-4'),
                 html.Label("Delete Branch", htmlFor="delete-branch-selector", className="fw-bold"),
                 dcc.Dropdown(id='delete-branch-selector', placeholder='Select a branch'),
                 html.P("Deletes the branch even if it has unmerged commits. Switch away from the current branch first.", className='git-help'),
@@ -234,6 +230,10 @@ def build_app_layout(available_decks, available_branches):
         html.Footer([
             html.Span('Cards', className='deck-stat-label'),
             html.Strong('0', id='deck-card-count', className='deck-stat-value'),
+            html.Span('+0', id='deck-added-count', className='deck-stat-delta stat-added',
+                      title='Cards added since the latest commit'),
+            html.Span('-0', id='deck-removed-count', className='deck-stat-delta stat-removed',
+                      title='Cards removed since the latest commit'),
             html.Button('Hide deleted cards', id='toggle-deleted-btn', n_clicks=0,
                         className='deleted-toggle', **{'aria-pressed': 'false'}),
         ], className='deck-stats-bar', role='status',
@@ -264,7 +264,14 @@ def build_deck_columns(grouped_cards, sort_by="name"):
                 ], href=c.get('scryfall_uri', '#'), target='_blank', className='card-link')]
                 if label:
                     children.append(html.Span(label, className='card-change-label'))
-                if not is_deleted:
+                if is_deleted:
+                    children.append(html.Button(
+                        html.Img(src='/assets/undo.svg', alt='', **{'aria-hidden': 'true'}),
+                        id={'type': 'restore-card-btn', 'index': json.dumps([c['name'], card_type == 'Commander'])},
+                        className='delete-btn restore-btn', n_clicks=0,
+                        title=f"Restore one {c['name']}", **{'aria-label': f"Restore one {c['name']}"},
+                    ))
+                else:
                     children.append(html.Button(
                         html.Span(className='remove-mark', **{'aria-hidden': 'true'}),
                         id={'type': 'delete-card-btn', 'index': c['name']}, className='delete-btn',
