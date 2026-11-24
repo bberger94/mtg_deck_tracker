@@ -25,34 +25,44 @@ def build_app_layout(available_decks, available_branches):
 
     git_panel = html.Aside([
         html.Div([
-            html.H2("Git", className='git-panel-title'),
-            html.Span("Branches & history", className='git-help'),
+            html.H2('Version Control', className='git-panel-title'),
+            dbc.Button('History', id='open-history-btn', n_clicks=0,
+                       color='secondary', className='git-history-btn'),
         ], className='git-panel-header'),
         dcc.Store(id='git-action-refresh'),
         dcc.Store(id='branch-result'),
         dcc.Store(id='deck-action-result'),
         dcc.Store(id='new-deck-result'),
         dcc.Store(id='history-result'),
-        html.Label("Select Branch", htmlFor="branch-selector", className="fw-bold mb-1"),
-        dcc.Dropdown(
-            id='branch-selector',
-            options=[{'label': b, 'value': b} for b in available_branches] + [{'label': '+ Create New Branch', 'value': '_create_new_'}],
-            value=available_branches[0] if available_branches else None,
-            clearable=False,
-            className="mb-2"
-        ),
 
-        # Hidden by default using Bootstrap 'd-none' instead of style dictionary
-        html.Div([
-            dbc.Input(id='new-branch-input', type='text', placeholder='New branch name...', autoComplete='off'),
-            dbc.Button('Create', id='create-branch-btn', n_clicks=0, color="secondary", className="ms-2")
-        ], id='create-branch-container', className='mb-4 d-none'),
+        html.Section([
+            html.Label('Select Branch', htmlFor='branch-selector', className='git-section-label'),
+            dcc.Dropdown(
+                id='branch-selector',
+                options=[{'label': b, 'value': b} for b in available_branches] + [{'label': '+ Create New Branch', 'value': '_create_new_'}],
+                value=available_branches[0] if available_branches else None,
+                clearable=False,
+            ),
+            html.Div([
+                dbc.Input(id='new-branch-input', type='text', placeholder='New branch name...', autoComplete='off'),
+                dbc.Button('Create', id='create-branch-btn', n_clicks=0, color='secondary'),
+            ], id='create-branch-container', className='d-none'),
+        ], className='git-section git-branch-section', **{'aria-label': 'Branch selection'}),
 
-        html.Label("Commit Changes", htmlFor="commit-msg-input", className="fw-bold mb-1 mt-3"),
-        html.Div([
-            dbc.Input(id='commit-msg-input', type='text', placeholder='Commit message...', autoComplete='off'),
-            dbc.Button('Commit', id='commit-btn', n_clicks=0, color="primary", className="ms-2")
-        ], className='d-flex'),
+        html.Section([
+            html.Label('Commit Changes', htmlFor='commit-msg-input', className='git-section-label'),
+            html.Div([
+                dbc.Input(id='commit-msg-input', type='text', placeholder='Commit message...', autoComplete='off'),
+                dbc.Button('Commit', id='commit-btn', n_clicks=0, color='primary'),
+            ], className='git-commit-row'),
+            dcc.ConfirmDialogProvider(
+                children=dbc.Button('Discard Uncommitted Changes', color='danger',
+                                    className='git-discard-btn',
+                                    title='Restore tracked files to the latest commit. Untracked files are kept.'),
+                id='discard-changes-confirm',
+                message='Permanently discard all staged and unstaged changes to tracked files?',
+            ),
+        ], className='git-section', **{'aria-label': 'Commit changes'}),
 
         html.Div([
             html.H3('Merge Branches', className='git-section-title'),
@@ -65,14 +75,11 @@ def build_app_layout(available_decks, available_branches):
                 dcc.Dropdown(id='merge-target-selector', clearable=True, placeholder='Choose Target Branch...'),
             ], className='merge-sidebar-row'),
             dbc.Button('Preview Merge', id='open-merge-modal-btn', n_clicks=0,
-                       color='secondary', className='mt-2'),
-        ], className='merge-sidebar'),
-
-        dbc.Button('History', id='open-history-btn', n_clicks=0,
-                   color='secondary', className='mt-4'),
+                       color='secondary', className='merge-preview-btn'),
+        ], className='git-section merge-sidebar'),
 
         html.Details([
-            html.Summary("Branch & undo actions"),
+            html.Summary("Other actions"),
             html.Div([
                 html.Label("Delete Branch", htmlFor="delete-branch-selector", className="fw-bold"),
                 dcc.Dropdown(id='delete-branch-selector', placeholder='Select a branch'),
@@ -81,13 +88,6 @@ def build_app_layout(available_decks, available_branches):
                     children=dbc.Button('Delete Branch', color='danger', className='my-2'),
                     id='delete-branch-confirm',
                     message='Delete the selected branch, including any unmerged work?'
-                ),
-                html.Hr(),
-                html.P("Discard restores tracked files to the latest commit. Untracked files are kept."),
-                dcc.ConfirmDialogProvider(
-                    children=dbc.Button('Discard Uncommitted Changes', color='danger'),
-                    id='discard-changes-confirm',
-                    message='Permanently discard all staged and unstaged changes to tracked files?'
                 ),
             ], className='git-advanced-body'),
         ], className='git-advanced'),
