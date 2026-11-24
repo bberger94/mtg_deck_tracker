@@ -133,6 +133,8 @@ def build_app_layout(catalog, available_branches=()):
             dcc.Link('All decks', href='/', className='back-to-decks'),
             html.Span('/', className='breadcrumb-divider', **{'aria-hidden': 'true'}),
             html.H1(id='current-deck-name'),
+            html.A('Shop decklist', id='shop-decklist-link', href='#', target='_blank',
+                   rel='noopener noreferrer', className='shop-decklist-link', hidden=True),
         ], id='deck-navigation', className='deck-navigation', hidden=True,
             **{'aria-label': 'Deck navigation'}),
 
@@ -368,7 +370,7 @@ def build_deck_columns(grouped_cards, sort_by="name"):
     return columns
 
 
-def build_merge_preview(preview, comparison_text='Card quantities compared with the target branch, including the sideboard.'):
+def build_merge_preview(preview, comparison_text='Card quantities compared with the target branch, including the sideboard.', shop_url=None):
     if not preview.get('ok'):
         return html.P(preview['message'], className='merge-direction')
     rows = [html.Li([
@@ -388,6 +390,8 @@ def build_merge_preview(preview, comparison_text='Card quantities compared with 
             html.Span(f"(-{preview['removed']}) removed", className='merge-change-removed'),
         ], className='merge-change-summary'),
         html.P(comparison_text, className='git-help'),
+         html.A('Shop additions', href=shop_url, target='_blank', rel='noopener noreferrer',
+             className='shop-decklist-link merge-shop-link') if shop_url else None,
         html.P(f"Commander: {preview['commander_before'] or 'None'} → {preview['commander_after'] or 'None'}")
             if preview.get('commander_before') != preview.get('commander_after') else None,
         html.Ul(rows, className='merge-change-list') if rows else html.P('No card quantity changes.'),

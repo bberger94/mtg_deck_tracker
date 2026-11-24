@@ -434,7 +434,8 @@ def manage_merge_dialog(open_clicks, cancel_clicks, source, target, deck, result
         preview = git_manager.preview_merge(path, source, target)
         enabled = preview.get('can_merge', False)
         label = 'Confirm Merge'
-    return True, preview, layout.build_merge_preview(preview), not enabled, label, operation
+    shop_url = deck_manager.build_mass_entry_url_for_changes(preview.get('changes', []))
+    return True, preview, layout.build_merge_preview(preview, shop_url=shop_url), not enabled, label, operation
 
 @app.callback(
     Output('deck-catalog', 'data'),
@@ -474,6 +475,8 @@ def select_deck_route(pathname):
     Output('library-overview', 'children'),
     Output('library-route-message', 'children'),
     Output('library-route-message', 'hidden'),
+    Output('shop-decklist-link', 'href'),
+    Output('shop-decklist-link', 'hidden'),
     Input('deck-catalog', 'data'),
     Input('library-filter', 'value'),
     Input('library-sort', 'value'),
@@ -499,10 +502,12 @@ def render_deck_page(catalog, query, sort_by, pathname):
     dirty = sum(bool(deck.get('dirty')) for deck in catalog)
     overview = f"{dirty} {'deck has' if dirty == 1 else 'decks have'} uncommitted changes" if dirty else 'Your collection, with its history intact.'
     count_text = f"{len(filtered)} of {count} decks" if query else f"{count} {'deck' if count == 1 else 'decks'}"
+    shop_url = deck_manager.build_mass_entry_url(selected) if editing and selected else None
     return (editing, not editing, not editing, not editing,
             current['name'] if editing else '', layout.build_deck_library(filtered, searching=bool(query)),
             count_text, overview,
-            'Deck not found. Choose a deck below.' if invalid else '', not invalid)
+            'Deck not found. Choose a deck below.' if invalid else '', not invalid,
+            shop_url or '#', not bool(shop_url))
 
 
 

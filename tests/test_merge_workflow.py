@@ -5,6 +5,9 @@ from unittest.mock import patch
 from types import SimpleNamespace
 import git
 from services import git_manager as gm
+from services import deck_manager
+from urllib.parse import parse_qs, urlparse
+from components import layout
 
 
 class MergeWorkflowTest(unittest.TestCase):
@@ -47,6 +50,29 @@ class MergeWorkflowTest(unittest.TestCase):
         self.assertEqual({c['name'] for c in preview['changes']}, {'Added Card', 'Card B'})
         self.assertEqual(self.state(), before)
         self.assertEqual(preview['files'], ['deck.txt'])
+
+    def test_merge_preview_shop_link_contains_only_positive_card_deltas(self):
+        changes = [
+            {'name': 'Added Card', 'delta': 2, 'section': 'mainboard'},
+            {'name': 'Removed Card', 'delta': -1, 'section': 'mainboard'},
+            {'name': 'Pathway Front // Pathway Back', 'delta': 1, 'section': 'sideboard'},
+        ]
+        shop_url = deck_manager.build_mass_entry_url_for_changes(changes)
+        entries = parse_qs(urlparse(shop_url).query)['c'][0].split('||')
+        self.assertEqual(entries, ['2 Added Card', '1 Pathway Front'])
+        preview = {
+            'ok': True, 'message': 'Preview ready.', 'added': 3, 'removed': 1,
+            'changes': changes, 'files': ['deck.txt'], 'commander_before': None,
+            'commander_after': None,
+        }
+        rendered = layout.build_merge_preview(preview, shop_url=shop_url)
+        link = next(child for child in rendered.children if getattr(child, 'children', None) == 'Shop additions')
+        self.assertEqual(link.href, shop_url)
+
+    def test_no_shop_link_when_preview_has_no_additions(self):
+        self.assertIsNone(deck_manager.build_mass_entry_url_for_changes([
+            {'name': 'Removed Card', 'delta': -2},
+        ]))
 
     def test_confirm_merges_into_selected_target_and_switches_to_it(self):
         self.repo.git.checkout('-b', 'viewing')

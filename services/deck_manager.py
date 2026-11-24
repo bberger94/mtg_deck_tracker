@@ -5,6 +5,7 @@ import requests
 import base64
 import time
 import uuid
+from urllib.parse import urlencode
 from config import DECK_REPO_PATH, SCRYFALL_API_BASE, SCRYFALL_USER_AGENT
 from . import parser
 from . import scryfall_cache
@@ -73,6 +74,33 @@ def get_deck_slug_for_id(deck_id):
         if _parse_deck_id(get_deck_id(slug)) == target_uuid:
             return slug
     return None
+
+def _mass_entry_card_name(name):
+    return re.split(r'\s+//?\s+', name, maxsplit=1)[0]
+
+def build_mass_entry_url_for_changes(changes):
+    entries = [
+        f"{change['delta']} {_mass_entry_card_name(change['name'])}"
+        for change in changes or []
+        if change.get('delta', 0) > 0
+    ]
+    if not entries:
+        return None
+    query = urlencode({'productline': 'Magic', 'c': '||'.join(entries)})
+    return f'https://www.tcgplayer.com/massentry?{query}'
+
+def build_mass_entry_url(deck_slug):
+    deck_path = os.path.join(DECK_REPO_PATH, deck_slug, 'deck.txt')
+    deck = parser.parse_deck(deck_path)
+    entries = [
+        f"{card['qty']} {_mass_entry_card_name(card['name'])}"
+        for section in ('mainboard', 'sideboard')
+        for card in deck[section]
+    ]
+    if not entries:
+        return None
+    query = urlencode({'productline': 'Magic', 'c': '||'.join(entries)})
+    return f'https://www.tcgplayer.com/massentry?{query}'
 
 def get_deck_catalog():
     """Summarize decks locally; opening the library must not fetch every card."""

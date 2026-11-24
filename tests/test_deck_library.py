@@ -2,6 +2,7 @@ import tempfile
 import unittest
 import base64
 import uuid
+from urllib.parse import parse_qs, urlparse
 from pathlib import Path
 from unittest.mock import patch
 from dash import no_update
@@ -44,6 +45,28 @@ class DeckLibraryTest(unittest.TestCase):
         self.assertEqual(catalog[0]['branch'], self.repo.active_branch.name)
         self.assertFalse(catalog[0]['dirty'])
 
+    def test_mass_entry_url_contains_mainboard_and_sideboard_card_names(self):
+        url = deck_manager.build_mass_entry_url('alpha')
+        parsed = urlparse(url)
+        self.assertEqual(parsed.scheme, 'https')
+        self.assertEqual(parsed.netloc, 'www.tcgplayer.com')
+        self.assertEqual(parsed.path, '/massentry')
+        params = parse_qs(parsed.query)
+        self.assertEqual(params['productline'], ['Magic'])
+        self.assertEqual(params['c'], [
+            '1 Commander||4 Forest||2 Side Card'
+        ])
+
+    def test_mass_entry_url_uses_front_face_for_double_faced_cards(self):
+        (self.deck / 'deck.txt').write_text(
+            '2 Darkbore Pathway / Slitherbore Pathway (TST) 1\n'
+            '1 Valentin, Dean of the Vein // Lisette, Dean of the Root (TST) 2\n'
+        )
+        params = parse_qs(urlparse(deck_manager.build_mass_entry_url('alpha')).query)
+        self.assertEqual(params['c'], [
+            '2 Darkbore Pathway||1 Valentin, Dean of the Vein'
+        ])
+
     def test_reading_dirty_deck_preserves_edits_and_reports_current_count(self):
         self.repo.git.status('--porcelain')
         content = '1 Commander (TST) 1\n5 Forest (TST) 2\n'
@@ -85,9 +108,13 @@ class DeckLibraryTest(unittest.TestCase):
         self.assertEqual(home[:4], (False, True, True, True))
         editor = app.render_deck_page(catalog, '', 'recent', '/deck/alpha')
         self.assertEqual(editor[:5], (True, False, False, False, 'Alpha Deck'))
+        self.assertTrue(editor[-2].startswith('https://www.tcgplayer.com/massentry?'))
+        self.assertFalse(editor[-1])
         invalid = app.render_deck_page(catalog, '', 'recent', '/deck/missing')
-        self.assertFalse(invalid[-1])
-        self.assertIn('not found', invalid[-2])
+        self.assertIn('not found', invalid[-4])
+        self.assertEqual(invalid[-2], '#')
+        self.assertTrue(invalid[-1])
+        self.assertFalse(invalid[-3])
         self.assertIn('No decks yet', layout.build_deck_library([]).children[0].children)
 
     def test_successful_creation_opens_new_deck_and_failures_preserve_route(self):

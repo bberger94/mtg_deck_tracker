@@ -414,6 +414,9 @@ body:has(.modal.show) .modal { padding-top: calc(var(--status-height, 0px) + 12p
 .back-to-decks:hover { text-decoration: underline; text-underline-offset: 3px; }
 .breadcrumb-divider { color: var(--muted); }
 #current-deck-name { margin: 0; color: var(--ink); font-size: 14px; line-height: 1.4; font-weight: 600; letter-spacing: normal; text-transform: none; overflow-wrap: anywhere; }
+.shop-decklist-link { margin-left: auto; color: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.shop-decklist-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.merge-shop-link { display: inline-block; margin: 0 0 12px; }
 body:has(#deck-editor[hidden]) { padding-bottom: 0; }
 
 /* An artwork-led collection, with useful deck and version-control details. */
