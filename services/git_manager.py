@@ -12,7 +12,7 @@ def get_branches(deck_path):
     repo = get_deck_repo(deck_path)
     if not repo:
         return ["main"] # Fallback if not a git repo yet
-    return [branch.name for branch in repo.branches]
+    return sorted((branch.name for branch in repo.branches), key=lambda name: (name != 'main', name))
 
 def checkout_branch(deck_path, branch_name):
     """Checks out a branch for a specific deck repository."""
@@ -98,6 +98,8 @@ def delete_branch(deck_path, branch_name):
     repo = get_deck_repo(deck_path)
     if not repo:
         return False, "Not a Git repository."
+    if branch_name == 'main':
+        return False, "Cannot delete the main branch."
     if not branch_name or branch_name not in [b.name for b in repo.branches]:
         return False, "Select an existing branch."
     if not repo.head.is_detached and branch_name == repo.active_branch.name:

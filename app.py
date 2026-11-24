@@ -346,7 +346,7 @@ def refresh_git_panel(workspace_class, deck_display, refresh, deck):
     try:
         commits = git_manager.get_restore_commits(path)
         active = git_manager.get_active_branch(path)
-        branches = [{'label': b, 'value': b} for b in git_manager.get_branches(path) if b != active]
+        branches = [{'label': b, 'value': b} for b in git_manager.get_branches(path) if b not in (active, 'main')]
         diagram = build_commit_graph(git_manager.get_commit_graph(path))
         return diagram, branches, None, commits, None, no_update
     except Exception as exc:

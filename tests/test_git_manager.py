@@ -56,6 +56,26 @@ class GitActionsTest(unittest.TestCase):
         self.assertTrue(gm.delete_branch(self.path, 'work')[0])
         self.assertNotIn('work', gm.get_branches(self.path))
 
+    def test_main_is_protected_when_another_branch_is_active(self):
+        if 'main' not in self.repo.heads:
+            self.repo.create_head('main')
+        self.repo.git.checkout('-b', 'feature')
+        before = self.repo.heads.main.commit.hexsha
+        success, message = gm.delete_branch(self.path, 'main')
+        self.assertFalse(success)
+        self.assertIn('main', message)
+        self.assertEqual(self.repo.heads.main.commit.hexsha, before)
+        self.assertEqual(self.repo.active_branch.name, 'feature')
+
+    def test_main_is_listed_before_alphabetically_earlier_branches(self):
+        if 'main' not in self.repo.heads:
+            self.repo.create_head('main')
+        self.repo.create_head('aaa-feature')
+        self.repo.create_head('zzz-feature')
+        branches = gm.get_branches(self.path)
+        self.assertEqual(branches[0], 'main')
+        self.assertEqual(branches[1:], sorted(branches[1:]))
+
     def test_dirty_branch_creation_and_revert_are_blocked(self):
         change = self.commit('new work\n')
         self.deck.write_text('unsaved\n')

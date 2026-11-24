@@ -390,8 +390,8 @@ def build_merge_preview(preview, comparison_text='Card quantities compared with 
             html.Span(f"(-{preview['removed']}) removed", className='merge-change-removed'),
         ], className='merge-change-summary'),
         html.P(comparison_text, className='git-help'),
-         html.A('Shop additions', href=shop_url, target='_blank', rel='noopener noreferrer',
-             className='shop-decklist-link merge-shop-link') if shop_url else None,
+        html.A('Shop additions', href=shop_url, target='_blank', rel='noopener noreferrer',
+               className='btn merge-shop-link') if shop_url else None,
         html.P(f"Commander: {preview['commander_before'] or 'None'} → {preview['commander_after'] or 'None'}")
             if preview.get('commander_before') != preview.get('commander_after') else None,
         html.Ul(rows, className='merge-change-list') if rows else html.P('No card quantity changes.'),
