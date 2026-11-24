@@ -18,6 +18,61 @@ def get_available_decks():
                 decks.append(item)
     return sorted(decks)
 
+def get_deck_catalog():
+    """Summarize decks locally; opening the library must not fetch every card."""
+    from collections import Counter
+    cache = scryfall_cache.load_cache()
+    decks = []
+    for slug in get_available_decks():
+        path = os.path.join(DECK_REPO_PATH, slug)
+        name = slug
+        try:
+            with open(os.path.join(path, 'meta.json'), encoding='utf-8') as file:
+                name = json.load(file).get('name') or slug
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            cards = parser.parse_deck(os.path.join(path, 'deck.txt'))['mainboard']
+            commander = cards[0] if cards else None
+            image = ''
+            if commander:
+                key = f"{commander['set'].lower()}_{commander['number'].lower()}"
+                image = cache.get(key, {}).get('art_uri') or cache.get(key, {}).get('image_uri') or ''
+            repo = git_manager.get_deck_repo(path)
+            dirty = repo.is_dirty(untracked_files=True) if repo else False
+            added = removed = 0
+            if repo and dirty:
+                old = parser.parse_deck_text(git_manager.get_committed_deck(os.path.join(path, 'deck.txt')) or '')['mainboard']
+                before = Counter()
+                after = Counter()
+                for card in old:
+                    before[card['name'].casefold()] += card['qty']
+                for card in cards:
+                    after[card['name'].casefold()] += card['qty']
+                added = sum((after - before).values())
+                removed = sum((before - after).values())
+            latest = repo.head.commit if repo and repo.head.is_valid() else None
+            decks.append({
+                'slug': slug, 'name': str(name),
+                'commander': commander['name'] if commander else 'Commander not set',
+                'count': sum(card['qty'] for card in cards), 'image': image,
+                'branch': git_manager.get_active_branch(path) if repo else None,
+                'dirty': dirty, 'added': added, 'removed': removed,
+                'branch_count': len(repo.branches) if repo else 0,
+                'latest_commit': latest.summary if latest else None,
+                'committed_at': latest.committed_datetime.isoformat() if latest else None,
+                'updated_at': max(os.path.getmtime(os.path.join(path, 'deck.txt')),
+                                  os.path.getmtime(os.path.join(path, 'meta.json')) if os.path.exists(os.path.join(path, 'meta.json')) else 0,
+                                  latest.committed_date if latest else 0),
+                'error': None,
+            })
+        except (OSError, ValueError, git_manager.git.GitError) as exc:
+            decks.append({'slug': slug, 'name': str(name), 'commander': 'Unable to read deck',
+                          'count': None, 'image': '', 'branch': None, 'dirty': False,
+                          'error': str(exc)})
+    return sorted(decks, key=lambda deck: (deck['name'].casefold(), deck['slug']))
+
+
 def get_grouped_deck_data(deck_file_path):
     current = parser.parse_deck(deck_file_path)
     committed_text = git_manager.get_committed_deck(deck_file_path)

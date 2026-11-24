@@ -19,7 +19,8 @@ function focusSearchFromPage(event) {
     const active = document.activeElement;
     const control = 'input, textarea, select, button, a[href], summary, [tabindex], [contenteditable]:not([contenteditable="false"]), [role="combobox"]';
     if (active && active !== document.body && active !== document.documentElement && active.closest(control)) return;
-    const search = document.getElementById('add-card-input');
+    const editorSearch = document.getElementById('add-card-input');
+    const search = editorSearch && editorSearch.getClientRects().length ? editorSearch : document.getElementById('library-filter');
     if (!search || search.disabled || !search.getClientRects().length) return;
     event.preventDefault();
     search.focus();

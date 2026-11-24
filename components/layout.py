@@ -1,28 +1,11 @@
 from dash import dcc, html
 import dash_bootstrap_components as dbc
-import os
 import json
-from config import DECK_REPO_PATH
+from urllib.parse import quote
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
-def get_deck_options(available_decks):
-    deck_options = []
-    for d in available_decks:
-        label = d
-        meta_path = os.path.join(DECK_REPO_PATH, d, "meta.json")
-        if os.path.exists(meta_path):
-            try:
-                with open(meta_path, 'r', encoding='utf-8') as f:
-                    label = json.load(f).get("name", d)
-            except Exception:
-                pass
-        deck_options.append({'label': label, 'value': d})
-
-    return deck_options
-
-
-def build_app_layout(available_decks, available_branches):
-    deck_options = get_deck_options(available_decks)
-
+def build_app_layout(catalog, available_branches=()):
     git_panel = html.Aside([
         html.Div([
             html.H2('Version Control', className='git-panel-title'),
@@ -94,9 +77,12 @@ def build_app_layout(available_decks, available_branches):
     ], id='git-panel', className='git-panel', **{'aria-label': 'Git management'})
 
     return html.Div([
+        dcc.Location(id='page-url', refresh=False),
+        dcc.Store(id='selected-deck'),
+        dcc.Store(id='deck-catalog', data=catalog or []),
         # Header Toolbar
         html.Header([
-            html.H1("Git Deck Manager", className="header-title"),
+            dcc.Link('Git Deck Manager', href='/', className='header-title brand-link'),
 
             html.Div([
                 # Card search
@@ -116,18 +102,6 @@ def build_app_layout(available_decks, available_branches):
                 # --------------------------------
 
 
-                html.Button('+ New Deck', id='open-new-deck-modal-btn', n_clicks=0, className='action-btn btn-secondary header-btn'),
-
-                html.Div([
-                    html.Label("Deck", htmlFor="deck-selector", className="control-label"),
-                    dcc.Dropdown(
-                        id='deck-selector',
-                        options=deck_options,
-                        value=available_decks[0] if available_decks else None,
-                        clearable=False,
-                        className="custom-dropdown deck-select"
-                    )
-                ], className="control-unit deck-control"),
 
                 html.Div([
                     html.Label("Sort By", htmlFor="sort-selector", className="control-label"),
@@ -152,8 +126,16 @@ def build_app_layout(available_decks, available_branches):
                     color="secondary",
                     toggleClassName="header-btn manage-deck-toggle"
                 )
-            ], className="toolbar-controls"),
+            ], id='editor-toolbar', className='toolbar-controls', hidden=True),
+            html.Button('+ New Deck', id='open-new-deck-modal-btn', n_clicks=0,
+                        className='action-btn btn-secondary header-btn'),
         ], className='top-bar'),
+        html.Nav([
+            dcc.Link('All decks', href='/', className='back-to-decks'),
+            html.Span('/', className='breadcrumb-divider', **{'aria-hidden': 'true'}),
+            html.H1(id='current-deck-name'),
+        ], id='deck-navigation', className='deck-navigation', hidden=True,
+            **{'aria-label': 'Deck navigation'}),
 
         dbc.Modal([
             dbc.ModalHeader(dbc.ModalTitle('History'), close_button=False),
@@ -270,40 +252,72 @@ def build_app_layout(available_decks, available_branches):
             html.Button(html.Span(className='remove-mark', **{'aria-hidden': 'true'}),
                         id='dismiss-status-btn', n_clicks=0, className='status-dismiss',
                         title='Dismiss message', **{'aria-label': 'Dismiss message'}),
-        ], id='status-container', className='status-container'),
+        ], id='status-container', className='status-container', hidden=True),
 
-        html.Div([
-            git_panel,
-            html.Div([
-                html.Button(
-                    html.Span(className='sidebar-chevron', **{'aria-hidden': 'true'}),
-                    id='toggle-git-panel-btn', n_clicks=0, className='sidebar-toggle',
-                    title='Hide Git panel',
-                    **{'aria-label': 'Hide Git panel', 'aria-expanded': 'true', 'aria-controls': 'git-panel'}
-                ),
-            ], className='git-edge'),
+        html.Main([
             html.Div([
                 html.Div([
-                    html.H2('Card preview', className='preview-heading'),
+                    html.H1('Your decks'),
+                    html.P('Pick up a build, explore a branch, or start something new.'),
+                    html.Div(id='library-overview', className='library-overview'),
+                ]),
+                html.Span(id='library-deck-count', className='library-count'),
+            ], className='library-heading'),
+            html.Div([
+                html.Div([
+                    html.Label('Find a deck', htmlFor='library-filter', className='visually-hidden'),
+                    dcc.Input(id='library-filter', type='search', placeholder='Find a deck, commander, or branch...',
+                              className='library-search', debounce=False),
+                ], className='library-search-group'),
+                html.Div([
+                    html.Label('Sort', htmlFor='library-sort', className='control-label'),
+                    dcc.Dropdown(id='library-sort', value='recent', clearable=False,
+                                 options=[{'label':'Recently edited','value':'recent'},
+                                          {'label':'Name','value':'name'},
+                                          {'label':'Card count','value':'count'}]),
+                ], className='library-sort-group'),
+            ], className='library-tools'),
+            html.P(id='library-route-message', className='library-route-message', hidden=True),
+            html.Div(id='deck-library-list', children=build_deck_library(sorted(
+                catalog or [],
+                key=lambda deck: (-(deck.get('updated_at') or 0), deck['name'].casefold()),
+            ))),
+        ], id='deck-library', className='deck-library', hidden=True),
+
+        html.Div([
+            html.Div([
+                git_panel,
+                html.Div([
+                    html.Button(
+                        html.Span(className='sidebar-chevron', **{'aria-hidden': 'true'}),
+                        id='toggle-git-panel-btn', n_clicks=0, className='sidebar-toggle',
+                        title='Hide Git panel',
+                        **{'aria-label': 'Hide Git panel', 'aria-expanded': 'true', 'aria-controls': 'git-panel'}
+                    ),
+                ], className='git-edge'),
+                html.Div([
                     html.Div([
-                        html.P('Hover or focus a card to preview it.', className='preview-empty'),
-                        html.Img(id='fixed-preview-img', alt="Hover a card to preview")
-                    ], className='preview-card-container')
-                ], className='sidebar-preview'),
-                dcc.Loading(html.Div(id='deck-display', className='deck-columns-container'), type='dot', delay_show=300, parent_className='deck-loading')
-            ], className='main-layout')
-        ], id='workspace', className='workspace'),
-        html.Footer([
-            html.Span('Cards', className='deck-stat-label'),
-            html.Strong('0', id='deck-card-count', className='deck-stat-value'),
-            html.Span('+0', id='deck-added-count', className='deck-stat-delta stat-added',
-                      title='Cards added since the latest commit'),
-            html.Span('-0', id='deck-removed-count', className='deck-stat-delta stat-removed',
-                      title='Cards removed since the latest commit'),
-            html.Button('Hide deleted cards', id='toggle-deleted-btn', n_clicks=0,
-                        className='deleted-toggle', **{'aria-pressed': 'false'}),
-        ], className='deck-stats-bar', role='status',
-            title='Mainboard card count, including the commander and all copies.'),
+                        html.H2('Card preview', className='preview-heading'),
+                        html.Div([
+                            html.P('Hover or focus a card to preview it.', className='preview-empty'),
+                            html.Img(id='fixed-preview-img', alt="Hover a card to preview")
+                        ], className='preview-card-container')
+                    ], className='sidebar-preview'),
+                    dcc.Loading(html.Div(id='deck-display', className='deck-columns-container'), type='dot', delay_show=300, parent_className='deck-loading')
+                ], className='main-layout')
+            ], id='workspace', className='workspace'),
+            html.Footer([
+                html.Span('Cards', className='deck-stat-label'),
+                html.Strong('0', id='deck-card-count', className='deck-stat-value'),
+                html.Span('+0', id='deck-added-count', className='deck-stat-delta stat-added',
+                          title='Cards added since the latest commit'),
+                html.Span('-0', id='deck-removed-count', className='deck-stat-delta stat-removed',
+                          title='Cards removed since the latest commit'),
+                html.Button('Hide deleted cards', id='toggle-deleted-btn', n_clicks=0,
+                            className='deleted-toggle', **{'aria-pressed': 'false'}),
+            ], className='deck-stats-bar', role='status',
+                title='Mainboard card count, including the commander and all copies.'),
+        ], id='deck-editor', hidden=True),
     ])
 
 def build_deck_columns(grouped_cards, sort_by="name"):
@@ -391,3 +405,53 @@ def build_restore_preview(preview):
         html.P('meta.json will be removed because it did not exist in this commit.', className='git-help')
             if preview.get('metadata_removed') else None,
     ])
+
+
+def build_deck_library(decks, searching=False):
+    if not decks:
+        return html.Div([
+            html.H2('No matching decks' if searching else 'No decks yet'),
+            html.P('Try a different deck, commander, or branch name.' if searching else
+                   'Use New Deck to create your first deck and choose a commander.'),
+        ], className='library-empty')
+    rows = []
+    for deck in decks:
+        art = html.Img(src=deck['image'], alt='') if deck.get('image') else html.Span(
+            deck['name'][:1].upper(), className='library-cover-initial', **{'aria-hidden':'true'})
+        latest = deck.get('latest_commit') or 'No commits yet'
+        date_text = ''
+        if deck.get('committed_at'):
+            try:
+                date_text = datetime.fromisoformat(deck['committed_at']).astimezone(ZoneInfo('America/Los_Angeles')).strftime('%b %d, %Y')
+            except ValueError:
+                pass
+        dirty = deck.get('dirty', False)
+        status = 'Uncommitted edits' if dirty else 'Unable to read' if deck.get('error') else 'Committed' if deck.get('latest_commit') else 'No commits yet'
+        changes = [html.Span(f"+{deck.get('added', 0)}", className='library-added'),
+                   html.Span(f"-{deck.get('removed', 0)}", className='library-removed')] if dirty and (deck.get('added') or deck.get('removed')) else []
+        branch_count = deck.get('branch_count', 0)
+        rows.append(html.Li(dcc.Link([
+            html.Div([
+                art,
+                html.Code(deck.get('branch') or 'Not versioned', className='library-branch',
+                          title=deck.get('branch') or 'Not versioned'),
+            ], className='library-cover' + ('' if deck.get('image') else ' library-cover-empty')),
+            html.Div([
+                html.Div([
+                    html.Span(status, className='library-status' + (' library-dirty' if dirty else '')),
+                    html.Div(changes, className='library-change-counts'),
+                ], className='library-card-status'),
+                html.H2(deck['name']),
+                html.P(deck['commander'], className='library-commander'),
+                html.Div([
+                    html.Div([html.Strong(str(deck['count']) if deck['count'] is not None else '—'), html.Span('cards')]),
+                    html.Div([html.Strong(str(branch_count)), html.Span('branch' if branch_count == 1 else 'branches')]),
+                    html.Span(className='library-open-arrow', **{'aria-hidden':'true'}),
+                ], className='library-card-facts'),
+                html.Div([
+                    html.Span(latest, title=latest),
+                    html.Time(date_text, dateTime=deck.get('committed_at') or '') if date_text else None,
+                ], className='library-latest', title='Latest commit'),
+            ], className='library-card-body'),
+        ], href='/deck/' + quote(deck['slug'], safe=''), className='library-deck-link')))
+    return html.Ul(rows, className='library-decks', **{'aria-label':'All decks'})

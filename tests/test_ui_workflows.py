@@ -22,7 +22,7 @@ class UIWorkflowTest(unittest.TestCase):
             add.assert_not_called()
 
     def test_merge_source_defaults_to_current_and_target_starts_empty(self):
-        with patch.object(app, 'ctx', SimpleNamespace(triggered_id='deck-selector')), patch.object(app.git_manager, 'get_branches', return_value=['main', 'feature']), patch.object(app.git_manager, 'get_active_branch', return_value='main'):
+        with patch.object(app, 'ctx', SimpleNamespace(triggered_id='selected-deck')), patch.object(app.git_manager, 'get_branches', return_value=['main', 'feature']), patch.object(app.git_manager, 'get_active_branch', return_value='main'):
             options, source, targets, target = app.update_merge_branches('deck', None, None, 'feature', 'feature')
         self.assertEqual(options, [{'label': 'main', 'value': 'main'}, {'label': 'feature', 'value': 'feature'}])
         self.assertEqual(source, 'main')
@@ -68,7 +68,7 @@ class UIWorkflowTest(unittest.TestCase):
         self.assertEqual(result, ('Replacement preview: +5 added, -1 removed.', 'status-banner status-success', False))
 
     def test_history_modal_opens_closes_and_resets_on_deck_change(self):
-        for trigger, expected in [('open-history-btn', True), ('close-history-btn', False), ('deck-selector', False)]:
+        for trigger, expected in [('open-history-btn', True), ('close-history-btn', False), ('selected-deck', False)]:
             with self.subTest(trigger=trigger), patch.object(app, 'ctx', SimpleNamespace(triggered_id=trigger)):
                 self.assertEqual(app.toggle_history(1, 1, 'deck'), expected)
 

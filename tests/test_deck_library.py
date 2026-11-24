@@ -1,0 +1,126 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from dash import no_update
+import git
+import app
+from services import deck_manager
+from components import layout
+
+
+class DeckLibraryTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.deck = self.root / 'alpha'
+        self.deck.mkdir()
+        (self.deck / 'deck.txt').write_text('1 Commander (TST) 1\n4 Forest (TST) 2\nSIDEBOARD:\n2 Side Card (TST) 3\n')
+        (self.deck / 'meta.json').write_text('{"name":"Alpha Deck"}')
+        self.repo = git.Repo.init(self.deck)
+        with self.repo.config_writer() as config:
+            config.set_value('user', 'name', 'Test')
+            config.set_value('user', 'email', 'test@example.com')
+        self.repo.git.add(A=True)
+        self.repo.index.commit('Initial deck')
+        patcher = patch.object(deck_manager, 'DECK_REPO_PATH', self.tmp.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_library_reads_local_metadata_counts_and_git_without_api_requests(self):
+        with patch.object(deck_manager.scryfall_cache, 'load_cache', return_value={'tst_1': {'image_uri': 'cached-image'}}), patch.object(deck_manager.scryfall_cache, 'get_card_info') as card_lookup:
+            catalog = deck_manager.get_deck_catalog()
+        card_lookup.assert_not_called()
+        self.assertEqual(catalog[0]['name'], 'Alpha Deck')
+        self.assertEqual(catalog[0]['commander'], 'Commander')
+        self.assertEqual(catalog[0]['count'], 5)
+        self.assertEqual(catalog[0]['image'], 'cached-image')
+        self.assertEqual(catalog[0]['branch'], self.repo.active_branch.name)
+        self.assertFalse(catalog[0]['dirty'])
+
+    def test_reading_dirty_deck_preserves_edits_and_reports_current_count(self):
+        self.repo.git.status('--porcelain')
+        content = '1 Commander (TST) 1\n5 Forest (TST) 2\n'
+        (self.deck / 'deck.txt').write_text(content)
+        catalog = deck_manager.get_deck_catalog()
+        self.assertTrue(catalog[0]['dirty'])
+        self.assertEqual(catalog[0]['count'], 6)
+        self.assertEqual((self.deck / 'deck.txt').read_text(), content)
+
+    def test_missing_metadata_empty_deck_and_non_git_directories(self):
+        other = self.root / 'empty-deck'
+        other.mkdir()
+        (other / 'deck.txt').write_text('')
+        (self.deck / 'meta.json').write_text('invalid JSON')
+        decks = {d['slug']: d for d in deck_manager.get_deck_catalog()}
+        self.assertEqual(decks['alpha']['name'], 'alpha')
+        self.assertEqual(decks['empty-deck']['count'], 0)
+        self.assertEqual(decks['empty-deck']['commander'], 'Commander not set')
+        self.assertIsNone(decks['empty-deck']['branch'])
+
+    def test_routes_validate_existing_decks_and_support_encoded_names(self):
+        with patch.object(deck_manager, 'get_available_decks', return_value=['alpha', 'deck with spaces']):
+            self.assertEqual(app.select_deck_route('/deck/alpha'), 'alpha')
+            self.assertEqual(app.select_deck_route('/deck/deck%20with%20spaces'), 'deck with spaces')
+            for route in ['/', '/deck/missing', '/deck/..%2Fsecret', '/unknown']:
+                self.assertIsNone(app.select_deck_route(route))
+
+    def test_home_editor_and_invalid_route_visibility(self):
+        catalog = deck_manager.get_deck_catalog()
+        home = app.render_deck_page(catalog, '', 'recent', '/')
+        self.assertEqual(home[:4], (False, True, True, True))
+        editor = app.render_deck_page(catalog, '', 'recent', '/deck/alpha')
+        self.assertEqual(editor[:5], (True, False, False, False, 'Alpha Deck'))
+        invalid = app.render_deck_page(catalog, '', 'recent', '/deck/missing')
+        self.assertFalse(invalid[-1])
+        self.assertIn('not found', invalid[-2])
+        self.assertIn('No decks yet', layout.build_deck_library([]).children[0].children)
+
+    def test_successful_creation_opens_new_deck_and_failures_preserve_route(self):
+        with patch.object(deck_manager, 'create_new_deck', return_value=(True, 'Created')):
+            path, notice = app.create_deck_callback(1, 'My New Deck', 'Commander')
+        self.assertEqual(path, '/deck/my-new-deck')
+        self.assertTrue(notice['success'])
+        with patch.object(deck_manager, 'create_new_deck', return_value=(False, 'Already exists')):
+            path, notice = app.create_deck_callback(1, 'My New Deck', 'Commander')
+        self.assertIs(path, no_update)
+        self.assertFalse(notice['success'])
+        self.assertIs(app.create_deck_callback(1, '', 'Commander')[0], no_update)
+
+    def test_catalog_exposes_branch_commit_and_uncommitted_card_changes(self):
+        (self.deck / 'deck.txt').write_text('1 Commander (TST) 1\n2 Forest (TST) 2\n1 New Card (TST) 9\n')
+        deck = deck_manager.get_deck_catalog()[0]
+        self.assertEqual((deck['added'], deck['removed']), (1, 2))
+        self.assertEqual(deck['branch_count'], 1)
+        self.assertEqual(deck['latest_commit'], 'Initial deck')
+        self.assertTrue(deck['committed_at'])
+
+    def test_library_filter_and_sort(self):
+        first = dict(deck_manager.get_deck_catalog()[0], slug='a', name='Alpha', count=5, updated_at=1)
+        second = dict(first, slug='b', name='Beta', commander='Another Commander', count=9, updated_at=2)
+        result = app.render_deck_page([first, second], 'another', 'name', '/')
+        self.assertEqual(result[6], '1 of 2 decks')
+        self.assertEqual(len(result[5].children), 1)
+        result = app.render_deck_page([first, second], '', 'recent', '/')
+        self.assertEqual(result[5].children[0].children.href, '/deck/b')
+        result = app.render_deck_page([first, second], 'not found', 'recent', '/')
+        self.assertEqual(result[5].children[0].children, 'No matching decks')
+
+    def test_navigation_clears_old_status_messages(self):
+        from types import SimpleNamespace
+        with patch.object(app, 'ctx', SimpleNamespace(triggered_id='page-url')):
+            result = app.render_status(None, None, app.make_notice('Deleted branch'), None, None, None, None, 0, '/')
+        self.assertEqual(result, (no_update, no_update, True))
+    def test_navigation_wins_over_simultaneous_old_message(self):
+        from types import SimpleNamespace
+        context = SimpleNamespace(triggered_id='new-deck-result', triggered_prop_ids={
+            'page-url.pathname': 'page-url', 'new-deck-result.data': 'new-deck-result'})
+        with patch.object(app, 'ctx', context):
+            result = app.render_status(None, None, None, app.make_notice('Created deck'), None, None, None, 0, '/deck/alpha')
+        self.assertTrue(result[2])
+
+
+
+if __name__ == '__main__':
+    unittest.main()
