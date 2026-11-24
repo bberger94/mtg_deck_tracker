@@ -19,34 +19,42 @@ def get_available_decks():
     return sorted(decks)
 
 def get_grouped_deck_data(deck_file_path):
-    deck_data = parser.parse_deck(deck_file_path)
-    grouped_cards = {}
-    mainboard = deck_data.get("mainboard", [])
-    
-    if mainboard:
-        commander_card = mainboard.pop(0)
-        info = scryfall_cache.get_card_info(commander_card['name'], commander_card['set'], commander_card['number'])
-        grouped_cards["Commander"] = [{
-            "qty": commander_card['qty'],
-            "name": commander_card['name'],
-            "image_uri": info.get('image_uri'),
-            "cmc": info.get('cmc', 0),
-            "scryfall_uri": info.get('scryfall_uri', '')
-        }]
-    
-    for card in mainboard:
+    current = parser.parse_deck(deck_file_path)
+    committed_text = git_manager.get_committed_deck(deck_file_path)
+    baseline = parser.parse_deck_text(committed_text) if committed_text is not None else current
+
+    def aggregate(deck):
+        cards = {}
+        for index, card in enumerate(deck.get('mainboard', [])):
+            # Compare quantities by name and commander role, not line order or printing.
+            key = (card['name'].casefold(), index == 0)
+            if key in cards:
+                cards[key]['qty'] += card['qty']
+            else:
+                cards[key] = dict(card)
+        return cards
+
+    current_cards, old_cards = aggregate(current), aggregate(baseline)
+    grouped = {}
+
+    def add_row(key, card, qty, status, delta=0):
         info = scryfall_cache.get_card_info(card['name'], card['set'], card['number'])
-        primary_type = scryfall_cache.get_primary_type(info.get("type_line", "Unknown"))
-        if primary_type not in grouped_cards:
-            grouped_cards[primary_type] = []
-        grouped_cards[primary_type].append({
-            "qty": card['qty'],
-            "name": card['name'],
-            "image_uri": info.get('image_uri'),
-            "cmc": info.get('cmc', 0),
-            "scryfall_uri": info.get('scryfall_uri', '')
+        category = 'Commander' if key[1] else scryfall_cache.get_primary_type(info.get('type_line', 'Unknown'))
+        grouped.setdefault(category, []).append({
+            'qty': qty, 'name': card['name'],
+            'image_uri': info.get('image_uri'), 'cmc': info.get('cmc', 0),
+            'scryfall_uri': info.get('scryfall_uri', ''),
+            'change': status, 'added_qty': delta,
         })
-    return grouped_cards
+
+    for key, card in current_cards.items():
+        delta = card['qty'] - old_cards.get(key, {}).get('qty', 0)
+        add_row(key, card, card['qty'], 'added' if delta > 0 else '', max(delta, 0))
+    for key, card in old_cards.items():
+        removed = card['qty'] - current_cards.get(key, {}).get('qty', 0)
+        if removed > 0:
+            add_row(key, card, removed, 'deleted')
+    return grouped
 
 def _write_deck(file_path, deck_data):
     lines = []

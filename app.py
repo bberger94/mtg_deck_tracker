@@ -149,7 +149,7 @@ def update_deck_and_commit(selected_branch, action_refresh, commit_clicks, merge
 
     commander_src = ""
     if "Commander" in grouped_cards and grouped_cards["Commander"]:
-        commander_src = grouped_cards["Commander"][0].get("image_uri", "")
+        commander_src = next((c.get('image_uri', '') for c in grouped_cards['Commander'] if c.get('change') != 'deleted'), '')
 
     # Reset input fields only if they were just fired
     reset_commit = "" if triggered_id == 'commit-btn' else (commit_msg or "")
@@ -157,7 +157,7 @@ def update_deck_and_commit(selected_branch, action_refresh, commit_clicks, merge
     reset_cmdr = "" if triggered_id == 'submit-cmdr-btn' else (change_cmdr_name or "")
     reset_add_card = "" if triggered_id == 'add-card-btn' else (add_card_name or "")
 
-    card_count = sum(card['qty'] for cards in grouped_cards.values() for card in cards)
+    card_count = sum(card['qty'] for cards in grouped_cards.values() for card in cards if card.get('change') != 'deleted')
     return msg, banner_class, columns, commander_src, reset_commit, reset_bulk, reset_cmdr, reset_add_card, card_count
 
 @app.callback(
@@ -314,7 +314,6 @@ def run_git_action(delete_clicks, revert_clicks, discard_clicks, deck, branch, c
 
 @app.callback(
     Output('git-graph', 'children'),
-    Output('git-working-diff', 'children'),
     Output('delete-branch-selector', 'options'),
     Output('delete-branch-selector', 'value'),
     Output('revert-commit-selector', 'options'),
@@ -326,15 +325,27 @@ def run_git_action(delete_clicks, revert_clicks, discard_clicks, deck, branch, c
 )
 def refresh_git_panel(workspace_class, deck_display, refresh, deck):
     if not deck:
-        return 'Select a deck.', '', [], None, [], None
+        return 'Select a deck.', [], None, [], None
     path = os.path.join(DECK_REPO_PATH, deck)
     try:
         graph, commits, diff = git_manager.get_history(path)
         active = git_manager.get_active_branch(path)
         branches = [{'label': b, 'value': b} for b in git_manager.get_branches(path) if b != active]
-        return graph, diff, branches, None, commits, None
+        return graph, branches, None, commits, None
     except Exception as exc:
-        return f'Unable to load history: {exc}', '', [], None, [], None
+        return f'Unable to load history: {exc}', [], None, [], None
+
+@app.callback(
+    Output('deck-display', 'className'),
+    Output('toggle-deleted-btn', 'children'),
+    Output('toggle-deleted-btn', 'aria-pressed'),
+    Input('toggle-deleted-btn', 'n_clicks'),
+)
+def toggle_deleted_cards(clicks):
+    hidden = bool((clicks or 0) % 2)
+    return ('deck-columns-container hide-deleted' if hidden else 'deck-columns-container',
+            'Show deleted cards' if hidden else 'Hide deleted cards',
+            'true' if hidden else 'false')
 
 if __name__ == '__main__':
     app.run(debug=True)

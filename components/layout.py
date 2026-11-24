@@ -47,8 +47,10 @@ def build_app_layout(available_decks, available_branches):
 
         html.H3("History", className="git-section-title"),
         html.Pre(id='git-graph', className='git-output'),
-        html.H3("Pending changes", className="git-section-title"),
-        html.Pre(id='git-working-diff', className='git-output'),
+        html.Div([
+            html.Span('Added', className='change-key change-key-added'),
+            html.Span('Deleted', className='change-key change-key-deleted'),
+        ], className='change-legend'),
 
         html.Label("Merge Branch", htmlFor="merge-branch-selector", className="fw-bold mb-1 mt-3"),
         html.Div([
@@ -90,7 +92,7 @@ def build_app_layout(available_decks, available_branches):
     return html.Div([
         # Header Toolbar
         html.Header([
-            html.H1("MTG GIT DECK", className="header-title"),
+            html.H1("Git Deck Manager", className="header-title"),
 
             html.Div([
                 html.Button('+ New Deck', id='open-new-deck-modal-btn', n_clicks=0, className='action-btn btn-secondary header-btn'),
@@ -232,6 +234,8 @@ def build_app_layout(available_decks, available_branches):
         html.Footer([
             html.Span('Cards', className='deck-stat-label'),
             html.Strong('0', id='deck-card-count', className='deck-stat-value'),
+            html.Button('Hide deleted cards', id='toggle-deleted-btn', n_clicks=0,
+                        className='deleted-toggle', **{'aria-pressed': 'false'}),
         ], className='deck-stats-bar', role='status',
             title='Mainboard card count, including the commander and all copies.'),
     ])
@@ -242,7 +246,7 @@ def build_deck_columns(grouped_cards, sort_by="name"):
     for card_type in TYPE_ORDER:
         if card_type in grouped_cards:
             cards = grouped_cards[card_type]
-            total_count = sum(c['qty'] for c in cards)
+            total_count = sum(c['qty'] for c in cards if c.get('change') != 'deleted')
 
             if sort_by == 'cmc':
                 cards = sorted(cards, key=lambda c: (c['cmc'], c['name']))
@@ -251,13 +255,24 @@ def build_deck_columns(grouped_cards, sort_by="name"):
 
             card_rows = []
             for c in cards:
-                card_rows.append(html.Div([
-                    html.A([
-                        html.Span(f"{c['qty']}", className='card-qty'),
-                        html.Span(c['name'], className='card-name')
-                    ], href=c.get('scryfall_uri', '#'), target="_blank", className='card-link'),
-                    html.Button(html.Span(className='remove-mark', **{'aria-hidden': 'true'}), id={'type': 'delete-card-btn', 'index': c['name']}, className='delete-btn', title=f"Remove one {c['name']}", **{'aria-label': f"Remove one {c['name']}"})
-                ], className='card-row', **{'data-image': c['image_uri'] or ''}))
+                change = c.get('change', '')
+                is_deleted = change == 'deleted'
+                label = f"{c['qty']} deleted" if is_deleted else (f"+{c.get('added_qty', c['qty'])} added" if change == 'added' else '')
+                children = [html.A([
+                    html.Span(f"{c['qty']}", className='card-qty'),
+                    html.Span(c['name'], className='card-name'),
+                ], href=c.get('scryfall_uri', '#'), target='_blank', className='card-link')]
+                if label:
+                    children.append(html.Span(label, className='card-change-label'))
+                if not is_deleted:
+                    children.append(html.Button(
+                        html.Span(className='remove-mark', **{'aria-hidden': 'true'}),
+                        id={'type': 'delete-card-btn', 'index': c['name']}, className='delete-btn',
+                        title=f"Remove one {c['name']}", **{'aria-label': f"Remove one {c['name']}"}
+                    ))
+                card_rows.append(html.Div(children,
+                    className='card-row' + (f' card-{change}' if change else ''),
+                    **{'data-image': c['image_uri'] or ''}))
 
             columns.append(html.Div([
                 html.Div([html.Span(card_type), html.Span(str(total_count), className='type-count')], className='type-header'),

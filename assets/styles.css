@@ -131,7 +131,6 @@ button, a, summary { -webkit-tap-highlight-color: transparent; }
     white-space: pre;
     tab-size: 4;
 }
-#git-working-diff { background: var(--surface-muted); color: #35445b; }
 .git-panel .d-flex { align-items: start; }
 .git-panel .d-flex > * { min-width: 0; }
 .git-panel .d-flex > .btn { flex-shrink: 0; }
@@ -286,7 +285,7 @@ body { padding-bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
     align-items: center;
     gap: 10px;
     min-height: 44px;
-    padding: 10px 24px calc(10px + env(safe-area-inset-bottom, 0px));
+    padding: 9px 24px calc(9px + env(safe-area-inset-bottom, 0px));
     background: var(--ink);
     color: #f1f5fa;
     font-size: 12px;
@@ -297,3 +296,25 @@ body { padding-bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
     .git-panel { height: auto; }
     .deck-stats-bar { padding-left: 16px; padding-right: 16px; }
 }
+
+/* Keep changes readable in the deck, including quantity-only edits. */
+.card-added, .card-added:hover, .card-added:focus-within { background: #e7f5ec; }
+.card-deleted, .card-deleted:hover, .card-deleted:focus-within { background: #fbeaec; }
+.card-added .card-link, .card-added .card-qty { color: #21613b; }
+.card-deleted .card-link, .card-deleted .card-qty { color: #962f3a; }
+.card-deleted .card-name { text-decoration: line-through; text-decoration-thickness: 1px; }
+.card-change-label { flex-shrink: 0; align-self: center; font-size: 10px; font-weight: 600; white-space: nowrap; }
+.card-added .card-change-label { color: #21613b; }
+.card-deleted .card-change-label { color: #962f3a; padding-right: 6px; }
+.hide-deleted .card-deleted { display: none; }
+.hide-deleted .type-column:not(:has(.card-row:not(.card-deleted))) { display: none; }
+.change-legend { display: flex; gap: 16px; margin-top: 14px; font-size: 11px; }
+.change-key { display: flex; gap: 6px; align-items: center; }
+.change-key::before { content: ''; width: 7px; height: 7px; border-radius: 2px; background: currentColor; }
+.change-key-added { color: #21613b; }
+.change-key-deleted { color: #962f3a; }
+.deleted-toggle { margin-left: auto; border: 1px solid #71839b; border-radius: 5px; padding: 3px 9px; background: transparent; color: #f1f5fa; font-size: 12px; cursor: pointer; }
+.deleted-toggle:hover { background: #354961; }
+
+/* Dash's invisible focus input must stay inside narrow dropdowns. */
+.dash-dropdown-focus-target { width: 100%; min-width: 0; max-width: 100%; }

@@ -163,3 +163,16 @@ def revert_commit(deck_path, commit_sha):
         if os.path.exists(os.path.join(repo.git_dir, 'REVERT_HEAD')):
             repo.git.revert('--abort')
         return False, f"Revert failed: {exc}"
+
+
+def get_committed_deck(deck_file_path):
+    """Read HEAD without changing the index or working tree."""
+    repo = get_deck_repo(os.path.dirname(deck_file_path))
+    if not repo:
+        return None
+    if not repo.head.is_valid():
+        return ''
+    try:
+        return (repo.head.commit.tree / os.path.basename(deck_file_path)).data_stream.read().decode('utf-8')
+    except KeyError:
+        return ''  # The working deck file has not been committed yet.
