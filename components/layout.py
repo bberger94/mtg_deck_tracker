@@ -1,7 +1,6 @@
 from dash import dcc, html
 import dash_bootstrap_components as dbc
 import json
-from urllib.parse import quote
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -453,5 +452,5 @@ def build_deck_library(decks, searching=False):
                     html.Time(date_text, dateTime=deck.get('committed_at') or '') if date_text else None,
                 ], className='library-latest', title='Latest commit'),
             ], className='library-card-body'),
-        ], href='/deck/' + quote(deck['slug'], safe=''), className='library-deck-link')))
+        ], href='/decks/' + deck['id'], className='library-deck-link')))
     return html.Ul(rows, className='library-decks', **{'aria-label':'All decks'})

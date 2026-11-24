@@ -4,6 +4,7 @@ import re
 import requests
 import base64
 import time
+import uuid
 from config import DECK_REPO_PATH, SCRYFALL_API_BASE, SCRYFALL_USER_AGENT
 from . import parser
 from . import scryfall_cache
@@ -18,6 +19,61 @@ def get_available_decks():
                 decks.append(item)
     return sorted(decks)
 
+def _encode_deck_id(deck_uuid):
+    return base64.urlsafe_b64encode(deck_uuid.bytes).decode('ascii').rstrip('=')
+
+def _parse_deck_id(deck_id):
+    try:
+        return uuid.UUID(deck_id)
+    except (TypeError, ValueError, AttributeError):
+        if not isinstance(deck_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{22}', deck_id):
+            return None
+        raw_id = base64.urlsafe_b64decode(deck_id + '==')
+        if len(raw_id) != 16:
+            return None
+        deck_uuid = uuid.UUID(bytes=raw_id)
+        return deck_uuid if _encode_deck_id(deck_uuid) == deck_id else None
+
+def get_deck_id(deck_slug):
+    """Return a stable, compact UUID stored outside versioned deck files."""
+    path = os.path.join(DECK_REPO_PATH, deck_slug)
+    if not os.path.isdir(path):
+        return None
+
+    id_path = os.path.join(path, '.deck-id')
+    try:
+        with open(id_path, encoding='ascii') as file:
+            deck_uuid = _parse_deck_id(file.read().strip())
+            if deck_uuid is None:
+                raise ValueError('Invalid deck ID')
+    except (OSError, ValueError):
+        deck_uuid = uuid.uuid4()
+        with open(id_path, 'w', encoding='ascii') as file:
+            file.write(_encode_deck_id(deck_uuid) + '\n')
+
+    repo = git_manager.get_deck_repo(path)
+    if repo:
+        exclude_path = os.path.join(repo.git_dir, 'info', 'exclude')
+        os.makedirs(os.path.dirname(exclude_path), exist_ok=True)
+        with open(exclude_path, 'a+', encoding='utf-8') as file:
+            file.seek(0)
+            excludes = {line.strip() for line in file}
+            if '.deck-id' not in excludes:
+                file.seek(0, os.SEEK_END)
+                if excludes:
+                    file.write('\n')
+                file.write('.deck-id\n')
+    return _encode_deck_id(deck_uuid)
+
+def get_deck_slug_for_id(deck_id):
+    target_uuid = _parse_deck_id(deck_id)
+    if target_uuid is None:
+        return None
+    for slug in get_available_decks():
+        if _parse_deck_id(get_deck_id(slug)) == target_uuid:
+            return slug
+    return None
+
 def get_deck_catalog():
     """Summarize decks locally; opening the library must not fetch every card."""
     from collections import Counter
@@ -25,6 +81,7 @@ def get_deck_catalog():
     decks = []
     for slug in get_available_decks():
         path = os.path.join(DECK_REPO_PATH, slug)
+        deck_id = get_deck_id(slug)
         name = slug
         try:
             with open(os.path.join(path, 'meta.json'), encoding='utf-8') as file:
@@ -53,7 +110,7 @@ def get_deck_catalog():
                 removed = sum((before - after).values())
             latest = repo.head.commit if repo and repo.head.is_valid() else None
             decks.append({
-                'slug': slug, 'name': str(name),
+                'id': deck_id, 'slug': slug, 'name': str(name),
                 'commander': commander['name'] if commander else 'Commander not set',
                 'count': sum(card['qty'] for card in cards), 'image': image,
                 'branch': git_manager.get_active_branch(path) if repo else None,
@@ -67,7 +124,7 @@ def get_deck_catalog():
                 'error': None,
             })
         except (OSError, ValueError, git_manager.git.GitError) as exc:
-            decks.append({'slug': slug, 'name': str(name), 'commander': 'Unable to read deck',
+            decks.append({'id': deck_id, 'slug': slug, 'name': str(name), 'commander': 'Unable to read deck',
                           'count': None, 'image': '', 'branch': None, 'dirty': False,
                           'error': str(exc)})
     return sorted(decks, key=lambda deck: (deck['name'].casefold(), deck['slug']))
@@ -324,6 +381,8 @@ def create_new_deck(deck_name, commander_name):
         
     meta_file_path = os.path.join(deck_path, "meta.json")
     with open(meta_file_path, 'w', encoding='utf-8') as f: json.dump({"name": deck_name}, f, indent=4)
+
+    get_deck_id(deck_slug)
         
     try:
         repo.git.add(A=True)
@@ -367,6 +426,8 @@ def import_deck(deck_name, contents):
         
     meta_file_path = os.path.join(deck_path, "meta.json")
     with open(meta_file_path, 'w', encoding='utf-8') as f: json.dump({"name": deck_name}, f, indent=4)
+
+    get_deck_id(deck_slug)
         
     try:
         repo.git.add(A=True)

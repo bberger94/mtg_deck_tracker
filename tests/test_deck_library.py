@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+import base64
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 from dash import no_update
@@ -32,6 +34,9 @@ class DeckLibraryTest(unittest.TestCase):
         with patch.object(deck_manager.scryfall_cache, 'load_cache', return_value={'tst_1': {'image_uri': 'cached-image'}}), patch.object(deck_manager.scryfall_cache, 'get_card_info') as card_lookup:
             catalog = deck_manager.get_deck_catalog()
         card_lookup.assert_not_called()
+        self.assertEqual(catalog[0]['id'], deck_manager.get_deck_id('alpha'))
+        self.assertEqual(len(catalog[0]['id']), 22)
+        self.assertFalse(self.repo.is_dirty(untracked_files=True))
         self.assertEqual(catalog[0]['name'], 'Alpha Deck')
         self.assertEqual(catalog[0]['commander'], 'Commander')
         self.assertEqual(catalog[0]['count'], 5)
@@ -65,6 +70,14 @@ class DeckLibraryTest(unittest.TestCase):
             self.assertEqual(app.select_deck_route('/deck/deck%20with%20spaces'), 'deck with spaces')
             for route in ['/', '/deck/missing', '/deck/..%2Fsecret', '/unknown']:
                 self.assertIsNone(app.select_deck_route(route))
+        deck_id = '4da6de61-242f-405c-a684-60e641c0f69d'
+        with patch.object(deck_manager, 'get_deck_slug_for_id', return_value='alpha') as lookup:
+            self.assertEqual(app.select_deck_route(f'/decks/{deck_id}'), 'alpha')
+            lookup.assert_called_once_with(deck_id)
+        compact_id = deck_manager.get_deck_id('alpha')
+        self.assertEqual(app.select_deck_route(f'/decks/{compact_id}'), 'alpha')
+        legacy_id = str(uuid.UUID(bytes=base64.urlsafe_b64decode(compact_id + '==')))
+        self.assertEqual(app.select_deck_route(f'/decks/{legacy_id}'), 'alpha')
 
     def test_home_editor_and_invalid_route_visibility(self):
         catalog = deck_manager.get_deck_catalog()
@@ -78,9 +91,10 @@ class DeckLibraryTest(unittest.TestCase):
         self.assertIn('No decks yet', layout.build_deck_library([]).children[0].children)
 
     def test_successful_creation_opens_new_deck_and_failures_preserve_route(self):
-        with patch.object(deck_manager, 'create_new_deck', return_value=(True, 'Created')):
+        deck_id = 'a' * 22
+        with patch.object(deck_manager, 'create_new_deck', return_value=(True, 'Created')), patch.object(deck_manager, 'get_deck_id', return_value=deck_id):
             path, notice = app.create_deck_callback(1, 'My New Deck', 'Commander')
-        self.assertEqual(path, '/deck/my-new-deck')
+        self.assertEqual(path, f'/decks/{deck_id}')
         self.assertTrue(notice['success'])
         with patch.object(deck_manager, 'create_new_deck', return_value=(False, 'Already exists')):
             path, notice = app.create_deck_callback(1, 'My New Deck', 'Commander')
@@ -97,13 +111,13 @@ class DeckLibraryTest(unittest.TestCase):
         self.assertTrue(deck['committed_at'])
 
     def test_library_filter_and_sort(self):
-        first = dict(deck_manager.get_deck_catalog()[0], slug='a', name='Alpha', count=5, updated_at=1)
-        second = dict(first, slug='b', name='Beta', commander='Another Commander', count=9, updated_at=2)
+        first = dict(deck_manager.get_deck_catalog()[0], id='id-a', slug='a', name='Alpha', count=5, updated_at=1)
+        second = dict(first, id='id-b', slug='b', name='Beta', commander='Another Commander', count=9, updated_at=2)
         result = app.render_deck_page([first, second], 'another', 'name', '/')
         self.assertEqual(result[6], '1 of 2 decks')
         self.assertEqual(len(result[5].children), 1)
         result = app.render_deck_page([first, second], '', 'recent', '/')
-        self.assertEqual(result[5].children[0].children.href, '/deck/b')
+        self.assertEqual(result[5].children[0].children.href, '/decks/id-b')
         result = app.render_deck_page([first, second], 'not found', 'recent', '/')
         self.assertEqual(result[5].children[0].children, 'No matching decks')
 

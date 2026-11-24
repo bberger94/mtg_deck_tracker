@@ -1,7 +1,7 @@
 import os
 import json
 import uuid
-from urllib.parse import quote, unquote
+from urllib.parse import unquote
 import dash
 from dash import Input, Output, State, ctx, html, ALL, no_update
 import dash_bootstrap_components as dbc
@@ -245,7 +245,8 @@ def create_deck_callback(n_clicks, deck_name, commander_name):
     if not commander_name:
         return no_update, make_notice('Please provide a commander.', False)
     success, message = deck_manager.create_new_deck(deck_name, commander_name)
-    path = '/deck/' + quote(deck_manager._slugify(deck_name), safe='') if success else no_update
+    deck_id = deck_manager.get_deck_id(deck_manager._slugify(deck_name)) if success else None
+    path = '/decks/' + deck_id if deck_id else no_update
     return path, make_notice(message, success)
 
 @app.callback(
@@ -452,10 +453,14 @@ def refresh_deck_catalog(pathname, action, branch, deck_action, new_deck):
     Input('page-url', 'pathname'),
 )
 def select_deck_route(pathname):
-    if not pathname or not pathname.startswith('/deck/'):
+    if not pathname:
         return None
-    slug = unquote(pathname[len('/deck/'):])
-    return slug if slug in deck_manager.get_available_decks() else None
+    if pathname.startswith('/decks/'):
+        return deck_manager.get_deck_slug_for_id(pathname[len('/decks/'):])
+    if pathname.startswith('/deck/'):
+        slug = unquote(pathname[len('/deck/'):])
+        return slug if slug in deck_manager.get_available_decks() else None
+    return None
 
 
 @app.callback(
