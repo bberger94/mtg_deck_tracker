@@ -75,11 +75,11 @@ def get_card_info(card_name, set_code, collector_number):
 
 def get_primary_type(type_line):
     tl = type_line.lower()
-    if "land" in tl: return "Lands"
     if "planeswalker" in tl: return "Planeswalkers"
     if "creature" in tl: return "Creatures"
     if "sorcery" in tl: return "Sorceries"
     if "instant" in tl: return "Instants"
+    if "land" in tl: return "Lands"
     if "artifact" in tl: return "Artifacts"
     if "enchantment" in tl: return "Enchantments"
     return "Other"

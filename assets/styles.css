@@ -401,3 +401,7 @@ body:has(.modal.show) .modal { padding-top: calc(var(--status-height, 0px) + 12p
 
 .git-discard-btn.btn { min-height: 32px; margin-top: 6px; padding: 6px 0; border-color: transparent; background: transparent; color: var(--danger); font-size: 11px; text-align: left; }
 .git-discard-btn.btn:hover { color: #84232b; text-decoration: underline; text-underline-offset: 3px; }
+
+.branch-operation { display: flex; flex-wrap: wrap; gap: 10px 24px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.branch-operation label { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; cursor: pointer; }
+.branch-operation input { accent-color: var(--accent); }

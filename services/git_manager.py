@@ -227,7 +227,7 @@ def preview_merge(deck_path, source, target):
                    else 'The target already contains this source branch.' if up_to_date
                    else f"Merge '{source}' into '{target}'. The app will switch to the target branch.")
         return {
-            'ok': True, 'can_merge': not dirty and not up_to_date, 'message': message,
+            'ok': True, 'mode': 'merge', 'can_merge': not dirty and not up_to_date, 'message': message,
             'source': source, 'target': target, 'source_sha': source_sha, 'target_sha': target_sha,
             'tree_sha': tree_sha, 'deck_path': os.path.realpath(deck_path),
             'added': sum(c['delta'] for c in changes if c['delta'] > 0),
@@ -238,7 +238,13 @@ def preview_merge(deck_path, source, target):
         }
     except git.GitCommandError as exc:
         detail = exc.stdout or exc.stderr or str(exc)
-        return {'ok': False, 'message': f'Merge cannot be previewed. Resolve conflicts between these branches first. {detail[:1500]}'}
+        if 'conflict' in detail.lower():
+            message = 'These branches have merge conflicts. Resolve them before merging, or choose Replace target deck to use the source deck instead.'
+        elif 'unrelated histories' in detail.lower():
+            message = 'These branches have unrelated histories. Choose Replace target deck to copy the source deck without merging histories.'
+        else:
+            message = f'Merge preview is unavailable: {(exc.stderr or str(exc))[:400]}'
+        return {'ok': False, 'mode': 'merge', 'message': message}
     except (ValueError, UnicodeError) as exc:
         return {'ok': False, 'message': f'Unable to preview merge: {exc}'}
 
@@ -378,3 +384,98 @@ def restore_deck_to_commit(deck_path, commit_sha, expected):
         except git.GitCommandError as rollback_error:
             return False, f'Restore failed: {exc}. Could not restore the prior files: {rollback_error}'
         return False, f'Restore failed; the prior deck was restored: {exc}'
+
+
+def preview_branch_replacement(deck_path, source, target):
+    """Compare source deck files directly with target; no merge ancestry is added."""
+    from collections import Counter
+    from . import parser
+    repo = get_deck_repo(deck_path)
+    if not repo:
+        return {'ok': False, 'mode': 'replace', 'message': 'Not a Git repository.'}
+    branches = {branch.name: branch for branch in repo.branches}
+    if source not in branches or target not in branches or source == target:
+        return {'ok': False, 'mode': 'replace', 'message': 'Choose different existing source and target branches.'}
+    try:
+        source_commit, target_commit = branches[source].commit, branches[target].commit
+
+        def snapshot(commit):
+            result = {}
+            for name in RESTORE_FILES:
+                try:
+                    blob = commit.tree / name
+                    result[name] = (blob.mode, blob.hexsha, blob.data_stream.read().decode('utf-8'))
+                except KeyError:
+                    result[name] = None
+            return result
+
+        before_files, after_files = snapshot(target_commit), snapshot(source_commit)
+        if after_files['deck.txt'] is None:
+            return {'ok': False, 'mode': 'replace', 'message': 'The source branch does not contain deck.txt.'}
+        before = parser.parse_deck_text(before_files['deck.txt'][2] if before_files['deck.txt'] else '')
+        after = parser.parse_deck_text(after_files['deck.txt'][2])
+        changes = []
+        for section in ('mainboard', 'sideboard'):
+            old, new, names = Counter(), Counter(), {}
+            for cards, counts in ((before[section], old), (after[section], new)):
+                for card in cards:
+                    key = card['name'].casefold()
+                    names[key] = card['name']
+                    counts[key] += card['qty']
+            for name in sorted(old.keys() | new.keys()):
+                delta = new[name] - old[name]
+                if delta:
+                    changes.append({'name': names[name], 'delta': delta, 'section': section})
+        files = [name for name in RESTORE_FILES if before_files[name] != after_files[name]]
+        dirty = repo.is_dirty(untracked_files=True) or _merge_operation_active(repo)
+        message = ('Commit or discard uncommitted changes and finish any Git operation before replacing a deck.' if dirty
+                   else 'The target deck already matches the source branch.' if not files
+                   else f"Replace the deck and metadata in '{target}' with '{source}' in a new commit. The app will switch to '{target}'.")
+        return {
+            'ok': True, 'mode': 'replace', 'can_replace': bool(files) and not dirty,
+            'message': message, 'deck_path': os.path.realpath(deck_path),
+            'source': source, 'target': target,
+            'source_sha': source_commit.hexsha, 'target_sha': target_commit.hexsha,
+            'files': files, 'changes': changes,
+            'metadata_removed': 'meta.json' in files and after_files['meta.json'] is None,
+            'added': sum(c['delta'] for c in changes if c['delta'] > 0),
+            'removed': sum(-c['delta'] for c in changes if c['delta'] < 0),
+            'commander_before': before['mainboard'][0]['name'] if before['mainboard'] else None,
+            'commander_after': after['mainboard'][0]['name'] if after['mainboard'] else None,
+        }
+    except (git.GitCommandError, ValueError, UnicodeError) as exc:
+        return {'ok': False, 'mode': 'replace', 'message': f'Unable to preview replacement: {exc}'}
+
+
+def replace_target_deck(deck_path, source, target, expected):
+    """Commit source deck files onto target without marking source as merged."""
+    preview = preview_branch_replacement(deck_path, source, target)
+    if not preview.get('ok') or not preview.get('can_replace'):
+        return False, preview['message']
+    if not expected or any(preview[key] != expected.get(key) for key in (
+            'mode', 'deck_path', 'source', 'target', 'source_sha', 'target_sha')):
+        return False, 'The branches or operation changed since the preview. Preview the replacement again.'
+    repo = get_deck_repo(deck_path)
+    original = repo.head.commit.hexsha if repo.head.is_detached else repo.active_branch.name
+    changed_files = False
+    try:
+        repo.git.checkout(target)
+        if repo.head.commit.hexsha != preview['target_sha'] or repo.is_dirty(untracked_files=True):
+            raise ValueError('The target changed. Preview the replacement again.')
+        changed_files = True
+        repo.git.restore(f"--source={preview['source_sha']}", '--staged', '--worktree', '--', *preview['files'])
+        repo.index.commit(f"Replace deck in {target} with {source} ({preview['source_sha'][:8]})")
+        return True, f"Replaced deck in '{target}' with '{source}' in a new commit. Source was not recorded as merged."
+    except Exception as exc:
+        if changed_files:
+            if repo.head.commit.hexsha != preview['target_sha']:
+                return False, f'A replacement commit was created, but a later step failed: {exc}'
+            try:
+                repo.git.restore(f"--source={preview['target_sha']}", '--staged', '--worktree', '--', *preview['files'])
+            except git.GitCommandError as rollback_error:
+                return False, f'Replacement failed: {exc}. Could not restore the prior files: {rollback_error}'
+        try:
+            repo.git.checkout(original)
+        except git.GitCommandError:
+            pass
+        return False, f'Replacement failed; prior files were preserved: {exc}'

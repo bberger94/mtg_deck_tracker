@@ -95,7 +95,7 @@ class MergeWorkflowTest(unittest.TestCase):
         import app
         before = self.state()
         with patch.object(app, 'ctx', SimpleNamespace(triggered_id='cancel-merge-btn')):
-            result = app.manage_merge_dialog(1, 1, 'source', self.target, 'deck', None, True)
+            result = app.manage_merge_dialog(1, 1, 'source', self.target, 'deck', None, 'merge', True)
         self.assertFalse(result[0])
         self.assertIsNone(result[1])
         self.assertEqual(self.state(), before)
@@ -110,14 +110,14 @@ class MergeWorkflowTest(unittest.TestCase):
     def test_sidebar_selection_does_not_open_modal_or_preview(self):
         import app
         with patch.object(app, 'ctx', SimpleNamespace(triggered_id='merge-source-selector')), patch.object(gm, 'preview_merge') as preview:
-            result = app.manage_merge_dialog(0, 0, 'source', self.target, 'deck', None, False)
+            result = app.manage_merge_dialog(0, 0, 'source', self.target, 'deck', None, 'merge', False)
         self.assertFalse(result[0])
         preview.assert_not_called()
 
     def test_preview_uses_branches_selected_in_sidebar(self):
         import app
         with patch.object(app, 'DECK_REPO_PATH', str(self.path.parent)), patch.object(app, 'ctx', SimpleNamespace(triggered_id='open-merge-modal-btn')):
-            result = app.manage_merge_dialog(1, 0, self.target, 'source', self.path.name, None, False)
+            result = app.manage_merge_dialog(1, 0, self.target, 'source', self.path.name, None, 'merge', False)
         self.assertTrue(result[0])
         self.assertEqual(result[1]['source'], self.target)
         self.assertEqual(result[1]['target'], 'source')

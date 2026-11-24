@@ -65,7 +65,7 @@ def build_app_layout(available_decks, available_branches):
         ], className='git-section', **{'aria-label': 'Commit changes'}),
 
         html.Div([
-            html.H3('Merge Branches', className='git-section-title'),
+            html.H3('Branch changes', className='git-section-title'),
             html.Div([
                 html.Label('Source', htmlFor='merge-source-selector', className='control-label'),
                 dcc.Dropdown(id='merge-source-selector', clearable=False, placeholder='Choose Source Branch...'),
@@ -74,7 +74,7 @@ def build_app_layout(available_decks, available_branches):
                 html.Label('Target', htmlFor='merge-target-selector', className='control-label'),
                 dcc.Dropdown(id='merge-target-selector', clearable=True, placeholder='Choose Target Branch...'),
             ], className='merge-sidebar-row'),
-            dbc.Button('Preview Merge', id='open-merge-modal-btn', n_clicks=0,
+            dbc.Button('Preview changes', id='open-merge-modal-btn', n_clicks=0,
                        color='secondary', className='merge-preview-btn'),
         ], className='git-section merge-sidebar'),
 
@@ -187,10 +187,17 @@ def build_app_layout(available_decks, available_branches):
         ], id='history-modal', is_open=False, centered=True, size='lg'),
 
         dbc.Modal([
-            dbc.ModalHeader(dbc.ModalTitle('Merge Branches'), close_button=False),
+            dbc.ModalHeader(dbc.ModalTitle('Branch changes'), close_button=False),
             dbc.ModalBody([
                 dcc.Store(id='merge-preview-data'),
                 dcc.Store(id='merge-result'),
+                html.Label('Operation', className='fw-bold mb-2', id='branch-operation-label'),
+                dcc.RadioItems(
+                    id='branch-operation', value='merge',
+                    options=[{'label': 'Merge changes', 'value': 'merge'},
+                             {'label': 'Replace target deck', 'value': 'replace'}],
+                    className='branch-operation',
+                ),
                 dcc.Loading(html.Div(id='merge-preview', role='status', className='merge-preview'),
                             type='dot', delay_show=200),
             ]),
@@ -359,6 +366,10 @@ def build_merge_preview(preview, comparison_text='Card quantities compared with 
         for change in preview['changes']]
     return html.Div([
         html.P(preview['message'], className='merge-direction'),
+        html.P('Only deck.txt and meta.json are replaced. The source is not recorded as merged. Earlier merges stay in history; merging those branches again will not reapply their removed changes.', className='git-help')
+            if preview.get('mode') == 'replace' else None,
+        html.P('meta.json will be removed because it does not exist on the source branch.', className='git-help')
+            if preview.get('mode') == 'replace' and preview.get('metadata_removed') else None,
         html.Div([
             html.Span(f"(+{preview['added']}) added", className='merge-change-added'),
             html.Span(f"(-{preview['removed']}) removed", className='merge-change-removed'),

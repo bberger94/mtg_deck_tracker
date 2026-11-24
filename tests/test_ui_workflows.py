@@ -60,6 +60,13 @@ class UIWorkflowTest(unittest.TestCase):
             result = app.render_status(None, None, app.make_notice('Commit changes before reverting.', False), None, None, None, None, 0)
         self.assertEqual(result, ('Commit changes before reverting.', 'status-banner status-warning', False))
 
+    def test_valid_replacement_preview_clears_previous_merge_warning(self):
+        preview = {'ok': True, 'mode': 'replace', 'can_replace': True,
+                   'added': 5, 'removed': 1, 'message': 'Replace target deck'}
+        with patch.object(app, 'ctx', SimpleNamespace(triggered_id='merge-preview-data')):
+            result = app.render_status(None, None, None, None, None, preview, None, 0)
+        self.assertEqual(result, ('Replacement preview: +5 added, -1 removed.', 'status-banner status-success', False))
+
     def test_history_modal_opens_closes_and_resets_on_deck_change(self):
         for trigger, expected in [('open-history-btn', True), ('close-history-btn', False), ('deck-selector', False)]:
             with self.subTest(trigger=trigger), patch.object(app, 'ctx', SimpleNamespace(triggered_id=trigger)):

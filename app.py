@@ -305,16 +305,22 @@ def toggle_set_cmdr_modal(open_clicks, close_clicks, submit_clicks, is_open):
     State('merge-target-selector', 'value'),
     State('merge-preview-data', 'data'),
     State('restore-preview-data', 'data'),
+    State('branch-operation', 'value'),
     prevent_initial_call=True,
 )
-def run_git_action(restore_clicks, merge_clicks, delete_clicks, revert_clicks, discard_clicks, deck, branch, commit, source, target, preview, restore_preview):
+def run_git_action(restore_clicks, merge_clicks, delete_clicks, revert_clicks, discard_clicks, deck, branch, commit, source, target, preview, restore_preview, operation='merge'):
     if not deck:
         return make_notice('Select a deck first.', False), no_update, {'success': False, 'message': 'Select a deck first.'}
     deck_path = os.path.join(DECK_REPO_PATH, deck)
     if ctx.triggered_id == 'confirm-restore-btn':
         success, message = git_manager.restore_deck_to_commit(deck_path, commit, restore_preview)
     elif ctx.triggered_id == 'merge-confirm-btn':
-        success, message = git_manager.merge_branches(deck_path, source, target, preview)
+        if not preview or preview.get('mode', 'merge') != operation:
+            success, message = False, 'The operation changed. Review a fresh preview before confirming.'
+        elif operation == 'replace':
+            success, message = git_manager.replace_target_deck(deck_path, source, target, preview)
+        else:
+            success, message = git_manager.merge_branches(deck_path, source, target, preview)
     elif ctx.triggered_id == 'delete-branch-confirm':
         success, message = git_manager.delete_branch(deck_path, branch)
     elif ctx.triggered_id == 'revert-commit-btn':
@@ -385,7 +391,7 @@ def update_merge_branches(deck, branch_result, refresh, source, target):
     reset = (ctx.triggered_id in (None, 'deck-selector')
              or (ctx.triggered_id == 'branch-result' and (branch_result or {}).get('notify'))
              or (ctx.triggered_id == 'git-action-refresh' and (refresh or {}).get('success')
-                 and (refresh or {}).get('message', '').startswith('Merged')))
+                 and (refresh or {}).get('message', '').startswith(('Merged', 'Replaced deck'))))
     selected_source = current if reset or source not in branches else source
     selected_target = None if reset or target not in branches or target == selected_source else target
     source_options = [{'label': name, 'value': name} for name in branches]
@@ -400,29 +406,41 @@ def update_merge_branches(deck, branch_result, refresh, source, target):
     Output('merge-preview-data', 'data'),
     Output('merge-preview', 'children'),
     Output('merge-confirm-btn', 'disabled'),
+    Output('merge-confirm-btn', 'children'),
+    Output('branch-operation', 'value'),
     Input('open-merge-modal-btn', 'n_clicks'),
     Input('cancel-merge-btn', 'n_clicks'),
     Input('merge-source-selector', 'value'),
     Input('merge-target-selector', 'value'),
     Input('deck-selector', 'value'),
     Input('merge-result', 'data'),
+    Input('branch-operation', 'value'),
     State('merge-modal', 'is_open'),
 )
-def manage_merge_dialog(open_clicks, cancel_clicks, source, target, deck, result, is_open):
+def manage_merge_dialog(open_clicks, cancel_clicks, source, target, deck, result, operation, is_open):
     triggered = ctx.triggered_id
-    # Branch selection belongs to the sidebar; only Preview Merge opens the dialog.
     if triggered in (None, 'deck-selector', 'cancel-merge-btn',
                      'merge-source-selector', 'merge-target-selector') or not deck:
-        return False, None, '', True
+        return False, None, '', True, 'Confirm Merge', 'merge'
     if triggered == 'merge-result':
         if result and result.get('success'):
-            return False, None, '', True
-        return True, None, html.P((result or {}).get('message', 'Merge failed. Click Preview Merge to refresh the preview.'), className='merge-direction'), True
-    if triggered != 'open-merge-modal-btn':
-        return (no_update,) * 4
+            return False, None, '', True, 'Confirm Merge', 'merge'
+        return True, None, html.P((result or {}).get('message', 'Action failed. Preview the changes again.'), className='merge-direction'), True, no_update, no_update
+    if triggered == 'open-merge-modal-btn':
+        operation = 'merge'
+    elif triggered != 'branch-operation' or not is_open:
+        return (no_update,) * 6
     path = os.path.join(DECK_REPO_PATH, deck)
-    preview = git_manager.preview_merge(path, source, target)
-    return True, preview, layout.build_merge_preview(preview), not preview.get('can_merge', False)
+    if operation == 'replace':
+        preview = git_manager.preview_branch_replacement(path, source, target)
+        enabled = preview.get('can_replace', False)
+        label = 'Confirm Replacement'
+    else:
+        operation = 'merge'
+        preview = git_manager.preview_merge(path, source, target)
+        enabled = preview.get('can_merge', False)
+        label = 'Confirm Merge'
+    return True, preview, layout.build_merge_preview(preview), not enabled, label, operation
 
 @app.callback(
     Output('deck-selector', 'options', allow_duplicate=True),
@@ -503,10 +521,16 @@ def render_status(branch, deck, git_action, new_deck, history, preview, restore_
         return no_update, no_update, True
     if trigger in ('merge-preview-data', 'restore-preview-data'):
         data = preview if trigger == 'merge-preview-data' else restore_preview
-        allowed = 'can_merge' if trigger == 'merge-preview-data' else 'can_restore'
-        if not data or (data.get('ok') and data.get(allowed)):
+        allowed = ('can_replace' if data and data.get('mode') == 'replace' else 'can_merge') if trigger == 'merge-preview-data' else 'can_restore'
+        if not data:
             return no_update, no_update, no_update
-        event = make_notice(data['message'], False)
+        if data.get('ok') and data.get(allowed):
+            if trigger == 'restore-preview-data':
+                return no_update, no_update, no_update
+            kind = 'Replacement' if data.get('mode') == 'replace' else 'Merge'
+            event = make_notice(f"{kind} preview: +{data['added']} added, -{data['removed']} removed.", True)
+        else:
+            event = make_notice(data['message'], False)
     else:
         event = {'branch-result': branch, 'deck-action-result': deck,
                  'git-action-refresh': git_action, 'new-deck-result': new_deck,
