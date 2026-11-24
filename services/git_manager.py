@@ -20,8 +20,10 @@ def checkout_branch(deck_path, branch_name):
     if not repo:
         return "Not a Git repository."
 
-    if repo.is_dirty():
-        return "Warning: Uncommitted changes in this deck!"
+    if not repo.head.is_detached and repo.active_branch.name == branch_name:
+        return f"On branch: {branch_name}"
+    if repo.is_dirty(untracked_files=True):
+        return "Warning: Commit or discard uncommitted changes before switching branches."
 
     try:
         repo.git.checkout(branch_name)
@@ -75,25 +77,6 @@ def init_deck_repo(deck_path):
         return git.Repo.init(deck_path)
     except Exception:
         return None
-
-def merge_branch(deck_path, branch_to_merge):
-    repo = get_deck_repo(deck_path)
-    if not repo:
-        return False, "Not a Git repository."
-    if repo.is_dirty(untracked_files=True) or os.path.exists(os.path.join(repo.git_dir, 'MERGE_HEAD')):
-        return False, "Commit changes and finish any merge before merging."
-    try:
-        repo = git.Repo(deck_path)
-        # Attempt to merge the target branch into the current active branch
-        repo.git.merge(branch_to_merge)
-        return True, f"Successfully merged '{branch_to_merge}' into current branch."
-    except Exception as e:
-        # If a conflict or error occurs, abort the merge to keep the repo clean
-        try:
-            repo.git.merge("--abort")
-        except:
-            pass
-        return False, f"Merge failed (conflict or error): {str(e)}"
 
 def get_history(deck_path):
     """Return a bounded graph, commit choices, and working tree diff."""
@@ -195,3 +178,203 @@ def get_commit_graph(deck_path, limit=100):
         'refs': sorted(refs.get(commit.hexsha, [])),
         'is_head': commit.hexsha == head,
     } for commit in (repo.commit(sha) for sha in shas)]
+
+
+def preview_merge(deck_path, source, target):
+    """Calculate the actual three-way merge tree without touching branches or files."""
+    from collections import Counter
+    from . import parser
+    repo = get_deck_repo(deck_path)
+    if not repo:
+        return {'ok': False, 'message': 'Not a Git repository.'}
+    branches = {branch.name: branch for branch in repo.branches}
+    if source not in branches or target not in branches:
+        return {'ok': False, 'message': 'Select existing source and target branches.'}
+    if source == target:
+        return {'ok': False, 'message': 'Source and target must be different branches.'}
+    try:
+        source_sha, target_sha = branches[source].commit.hexsha, branches[target].commit.hexsha
+        tree_sha = repo.git.merge_tree('--write-tree', target_sha, source_sha).splitlines()[0]
+        tree = repo.tree(tree_sha)
+        tree.path = ''
+
+        def read_deck(tree):
+            try:
+                contents = (tree / 'deck.txt').data_stream.read().decode('utf-8')
+            except KeyError:
+                contents = ''
+            return parser.parse_deck_text(contents)
+
+        before, after = read_deck(branches[target].commit.tree), read_deck(tree)
+        changes = []
+        for section in ('mainboard', 'sideboard'):
+            old = Counter()
+            new = Counter()
+            names = {}
+            for cards, counts in ((before[section], old), (after[section], new)):
+                for card in cards:
+                    key = card['name'].casefold()
+                    names[key] = card['name']
+                    counts[key] += card['qty']
+            for name in sorted(old.keys() | new.keys()):
+                delta = new[name] - old[name]
+                if delta:
+                    changes.append({'name': names[name], 'delta': delta, 'section': section})
+        files = repo.git.diff('--name-only', target_sha, tree_sha, '--').splitlines()
+        dirty = repo.is_dirty(untracked_files=True) or _merge_operation_active(repo)
+        up_to_date = repo.is_ancestor(source_sha, target_sha)
+        message = ('Commit or discard working changes and finish any Git operation before merging.' if dirty
+                   else 'The target already contains this source branch.' if up_to_date
+                   else f"Merge '{source}' into '{target}'. The app will switch to the target branch.")
+        return {
+            'ok': True, 'can_merge': not dirty and not up_to_date, 'message': message,
+            'source': source, 'target': target, 'source_sha': source_sha, 'target_sha': target_sha,
+            'tree_sha': tree_sha, 'deck_path': os.path.realpath(deck_path),
+            'added': sum(c['delta'] for c in changes if c['delta'] > 0),
+            'removed': sum(-c['delta'] for c in changes if c['delta'] < 0),
+            'changes': changes, 'files': files,
+            'commander_before': before['mainboard'][0]['name'] if before['mainboard'] else None,
+            'commander_after': after['mainboard'][0]['name'] if after['mainboard'] else None,
+        }
+    except git.GitCommandError as exc:
+        detail = exc.stdout or exc.stderr or str(exc)
+        return {'ok': False, 'message': f'Merge cannot be previewed. Resolve conflicts between these branches first. {detail[:1500]}'}
+    except (ValueError, UnicodeError) as exc:
+        return {'ok': False, 'message': f'Unable to preview merge: {exc}'}
+
+
+def _merge_operation_active(repo):
+    return any(os.path.exists(os.path.join(repo.git_dir, name)) for name in (
+        'MERGE_HEAD', 'REVERT_HEAD', 'CHERRY_PICK_HEAD', 'rebase-merge', 'rebase-apply'))
+
+
+def merge_branches(deck_path, source, target, expected):
+    """Merge only the source and target revisions that the user previewed."""
+    preview = preview_merge(deck_path, source, target)
+    if not preview.get('ok') or not preview.get('can_merge'):
+        return False, preview['message']
+    keys = ('deck_path', 'source', 'target', 'source_sha', 'target_sha', 'tree_sha')
+    if not expected or any(preview[key] != expected.get(key) for key in keys):
+        return False, 'The branches changed since this preview. Select the branches again to refresh it.'
+    repo = get_deck_repo(deck_path)
+    original = repo.head.commit.hexsha if repo.head.is_detached else repo.active_branch.name
+    started = False
+    try:
+        repo.git.checkout(target)
+        if repo.head.commit.hexsha != preview['target_sha'] or repo.is_dirty(untracked_files=True):
+            raise ValueError('The target changed. Refresh the preview before merging.')
+        started = True
+        repo.git.merge('--no-edit', preview['source_sha'])
+        return True, f"Merged '{source}' into '{target}'. Now on '{target}'."
+    except (git.GitCommandError, ValueError) as exc:
+        if started and os.path.exists(os.path.join(repo.git_dir, 'MERGE_HEAD')):
+            repo.git.merge('--abort')
+        try:
+            repo.git.checkout(original)
+        except git.GitCommandError:
+            pass
+        return False, f'Merge failed: {exc}'
+
+
+RESTORE_FILES = ('deck.txt', 'meta.json')
+
+
+def get_restore_commits(deck_path, limit=100):
+    """Include root and merge snapshots from the current branch's history."""
+    repo = get_deck_repo(deck_path)
+    if not repo or not repo.head.is_valid():
+        return []
+    return [{'label': f'{commit.hexsha[:8]} {commit.summary}', 'value': commit.hexsha}
+            for commit in repo.iter_commits('HEAD', max_count=limit)]
+
+
+def preview_deck_restore(deck_path, commit_sha):
+    """Compare the current deck with a historical snapshot without modifying it."""
+    import re
+    from collections import Counter
+    from . import parser
+    repo = get_deck_repo(deck_path)
+    if not repo or not repo.head.is_valid():
+        return {'ok': False, 'message': 'No committed deck to restore.'}
+    if repo.head.is_detached:
+        return {'ok': False, 'message': 'Check out a branch before restoring a deck.'}
+    if not commit_sha or not re.fullmatch(r'[0-9a-f]{40}', commit_sha):
+        return {'ok': False, 'message': 'Select a commit to restore.'}
+    try:
+        selected = repo.commit(commit_sha)
+        if not repo.is_ancestor(selected, repo.head.commit):
+            return {'ok': False, 'message': 'Select a commit from the current branch history.'}
+        head = repo.head.commit
+
+        def snapshot(commit):
+            result = {}
+            for name in RESTORE_FILES:
+                try:
+                    blob = commit.tree / name
+                    result[name] = {'id': f'{blob.mode}:{blob.hexsha}', 'text': blob.data_stream.read().decode('utf-8')}
+                except KeyError:
+                    result[name] = None
+            return result
+
+        before_files, after_files = snapshot(head), snapshot(selected)
+        if after_files['deck.txt'] is None:
+            return {'ok': False, 'message': 'The selected commit does not contain deck.txt.'}
+        before = parser.parse_deck_text(before_files['deck.txt']['text'] if before_files['deck.txt'] else '')
+        after = parser.parse_deck_text(after_files['deck.txt']['text'])
+        changes = []
+        for section in ('mainboard', 'sideboard'):
+            old, new, names = Counter(), Counter(), {}
+            for cards, counts in ((before[section], old), (after[section], new)):
+                for card in cards:
+                    name = card['name'].casefold()
+                    names[name] = card['name']
+                    counts[name] += card['qty']
+            for name in sorted(old.keys() | new.keys()):
+                delta = new[name] - old[name]
+                if delta:
+                    changes.append({'name': names[name], 'delta': delta, 'section': section})
+        files = [name for name in RESTORE_FILES
+                 if (before_files[name] or {}).get('id') != (after_files[name] or {}).get('id')]
+        dirty = repo.is_dirty(untracked_files=True) or _merge_operation_active(repo)
+        message = ('Commit or discard uncommitted changes and finish any Git operation before restoring.' if dirty
+                   else 'The deck already matches this commit.' if not files
+                   else f'Restore the deck to {selected.hexsha[:8]}: {selected.summary}. Later changes will be undone in a new commit.')
+        return {
+            'ok': True, 'can_restore': bool(files) and not dirty, 'message': message,
+            'deck_path': os.path.realpath(deck_path), 'branch': repo.active_branch.name,
+            'head_sha': head.hexsha, 'commit_sha': selected.hexsha,
+            'summary': selected.summary, 'files': files,
+            'metadata_removed': 'meta.json' in files and after_files['meta.json'] is None,
+            'changes': changes,
+            'added': sum(c['delta'] for c in changes if c['delta'] > 0),
+            'removed': sum(-c['delta'] for c in changes if c['delta'] < 0),
+            'commander_before': before['mainboard'][0]['name'] if before['mainboard'] else None,
+            'commander_after': after['mainboard'][0]['name'] if after['mainboard'] else None,
+        }
+    except (git.GitCommandError, ValueError, UnicodeError) as exc:
+        return {'ok': False, 'message': f'Unable to preview deck restore: {exc}'}
+
+
+def restore_deck_to_commit(deck_path, commit_sha, expected):
+    """Make a new commit restoring only the reviewed deck and metadata files."""
+    preview = preview_deck_restore(deck_path, commit_sha)
+    if not preview.get('ok') or not preview.get('can_restore'):
+        return False, preview['message']
+    if not expected or any(preview[key] != expected.get(key) for key in (
+            'deck_path', 'branch', 'head_sha', 'commit_sha')):
+        return False, 'The deck or branch changed since the preview. Preview the restore again.'
+    repo = get_deck_repo(deck_path)
+    try:
+        repo.git.restore(f'--source={commit_sha}', '--staged', '--worktree', '--', *preview['files'])
+        repo.index.commit(f"Restore deck to {commit_sha[:8]}: {preview['summary']}")
+        return True, f'Restored deck to {commit_sha[:8]} in a new commit. All previous commits are preserved.'
+    except Exception as exc:
+        # A clean working tree was required, so the original HEAD is the exact
+        # rollback state for these files. Never reset unrelated repository files.
+        if repo.head.commit.hexsha != preview['head_sha']:
+            return False, f'A restore commit was created, but a later step failed: {exc}'
+        try:
+            repo.git.restore(f"--source={preview['head_sha']}", '--staged', '--worktree', '--', *preview['files'])
+        except git.GitCommandError as rollback_error:
+            return False, f'Restore failed: {exc}. Could not restore the prior files: {rollback_error}'
+        return False, f'Restore failed; the prior deck was restored: {exc}'

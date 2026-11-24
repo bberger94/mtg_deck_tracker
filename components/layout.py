@@ -4,7 +4,7 @@ import os
 import json
 from config import DECK_REPO_PATH
 
-def build_app_layout(available_decks, available_branches):
+def get_deck_options(available_decks):
     deck_options = []
     for d in available_decks:
         label = d
@@ -17,14 +17,23 @@ def build_app_layout(available_decks, available_branches):
                 pass
         deck_options.append({'label': label, 'value': d})
 
+    return deck_options
+
+
+def build_app_layout(available_decks, available_branches):
+    deck_options = get_deck_options(available_decks)
+
     git_panel = html.Aside([
         html.Div([
             html.H2("Git", className='git-panel-title'),
             html.Span("Branches & history", className='git-help'),
         ], className='git-panel-header'),
         dcc.Store(id='git-action-refresh'),
-        html.Div(id='git-action-message', role='status', className='mb-3'),
-        html.Label("Current Branch", htmlFor="branch-selector", className="fw-bold mb-1"),
+        dcc.Store(id='branch-result'),
+        dcc.Store(id='deck-action-result'),
+        dcc.Store(id='new-deck-result'),
+        dcc.Store(id='history-result'),
+        html.Label("Select Branch", htmlFor="branch-selector", className="fw-bold mb-1"),
         dcc.Dropdown(
             id='branch-selector',
             options=[{'label': b, 'value': b} for b in available_branches] + [{'label': '+ Create New Branch', 'value': '_create_new_'}],
@@ -45,22 +54,26 @@ def build_app_layout(available_decks, available_branches):
             dbc.Button('Commit', id='commit-btn', n_clicks=0, color="primary", className="ms-2")
         ], className='d-flex'),
 
-        html.H3("Git graph", className="git-section-title"),
-        html.Div(id='git-graph', className='git-graph', role='region', tabIndex=0, **{'aria-label': 'Commit graph, newest first'}),
+        html.Div([
+            html.H3('Merge Branches', className='git-section-title'),
+            html.Div([
+                html.Label('Source', htmlFor='merge-source-selector', className='control-label'),
+                dcc.Dropdown(id='merge-source-selector', clearable=False, placeholder='Choose Source Branch...'),
+            ], className='merge-sidebar-row'),
+            html.Div([
+                html.Label('Target', htmlFor='merge-target-selector', className='control-label'),
+                dcc.Dropdown(id='merge-target-selector', clearable=True, placeholder='Choose Target Branch...'),
+            ], className='merge-sidebar-row'),
+            dbc.Button('Preview Merge', id='open-merge-modal-btn', n_clicks=0,
+                       color='secondary', className='mt-2'),
+        ], className='merge-sidebar'),
+
+        dbc.Button('History', id='open-history-btn', n_clicks=0,
+                   color='secondary', className='mt-4'),
 
         html.Details([
             html.Summary("Branch & undo actions"),
             html.Div([
-                html.Label("Merge Branch", htmlFor="merge-branch-selector", className="fw-bold mb-1 mt-3"),
-                html.Div([
-                    dcc.Dropdown(
-                        id='merge-branch-selector',
-                        placeholder="Select branch to merge into current...",
-                        clearable=False,
-                        className="flex-grow-1"
-                    ),
-                    dbc.Button('Merge', id='merge-btn', n_clicks=0, color="warning", className="ms-2")
-                ], className='d-flex mb-4'),
                 html.Label("Delete Branch", htmlFor="delete-branch-selector", className="fw-bold"),
                 dcc.Dropdown(id='delete-branch-selector', placeholder='Select a branch'),
                 html.P("Deletes the branch even if it has unmerged commits. Switch away from the current branch first.", className='git-help'),
@@ -69,11 +82,6 @@ def build_app_layout(available_decks, available_branches):
                     id='delete-branch-confirm',
                     message='Delete the selected branch, including any unmerged work?'
                 ),
-                html.Hr(),
-                html.Label("Revert a commit", htmlFor="revert-commit-selector", className="fw-bold"),
-                html.P("Creates a new commit that undoes the selected commit. Requires a clean working tree."),
-                dcc.Dropdown(id='revert-commit-selector', placeholder='Select a commit'),
-                dbc.Button('Revert Commit', id='revert-commit-btn', color='warning', className='my-2'),
                 html.Hr(),
                 html.P("Discard restores tracked files to the latest commit. Untracked files are kept."),
                 dcc.ConfirmDialogProvider(
@@ -91,30 +99,6 @@ def build_app_layout(available_decks, available_branches):
             html.H1("Git Deck Manager", className="header-title"),
 
             html.Div([
-                html.Button('+ New Deck', id='open-new-deck-modal-btn', n_clicks=0, className='action-btn btn-secondary header-btn'),
-
-                html.Div([
-                    html.Label("Deck", htmlFor="deck-selector", className="control-label"),
-                    dcc.Dropdown(
-                        id='deck-selector',
-                        options=deck_options,
-                        value=available_decks[0] if available_decks else None,
-                        clearable=False,
-                        className="custom-dropdown deck-select"
-                    )
-                ], className="control-unit"),
-
-                html.Div([
-                    html.Label("Sort By", htmlFor="sort-selector", className="control-label"),
-                    dcc.Dropdown(
-                        id='sort-selector',
-                        options=[{'label': 'Name', 'value': 'name'}, {'label': 'Mana', 'value': 'cmc'}],
-                        value='name',
-                        clearable=False,
-                        className="custom-dropdown branch-select"
-                    )
-                ], className="control-unit"),
-
                 # Card search
                 html.Div([
                     html.Label("Add a card", htmlFor="add-card-input", className="visually-hidden"),
@@ -131,6 +115,31 @@ def build_app_layout(available_decks, available_branches):
                 ], className="card-search-group"),
                 # --------------------------------
 
+
+                html.Button('+ New Deck', id='open-new-deck-modal-btn', n_clicks=0, className='action-btn btn-secondary header-btn'),
+
+                html.Div([
+                    html.Label("Deck", htmlFor="deck-selector", className="control-label"),
+                    dcc.Dropdown(
+                        id='deck-selector',
+                        options=deck_options,
+                        value=available_decks[0] if available_decks else None,
+                        clearable=False,
+                        className="custom-dropdown deck-select"
+                    )
+                ], className="control-unit deck-control"),
+
+                html.Div([
+                    html.Label("Sort By", htmlFor="sort-selector", className="control-label"),
+                    dcc.Dropdown(
+                        id='sort-selector',
+                        options=[{'label': 'Name', 'value': 'name'}, {'label': 'Mana', 'value': 'cmc'}],
+                        value='name',
+                        clearable=False,
+                        className="custom-dropdown branch-select"
+                    )
+                ], className="control-unit sort-control"),
+
                 # Manage Deck Dropdown
                 dbc.DropdownMenu(
                     label="Manage Deck",
@@ -145,6 +154,51 @@ def build_app_layout(available_decks, available_branches):
                 )
             ], className="toolbar-controls"),
         ], className='top-bar'),
+
+        dbc.Modal([
+            dbc.ModalHeader(dbc.ModalTitle('History'), close_button=False),
+            dbc.ModalBody([
+                html.Div(id='git-graph', className='git-graph', role='region', tabIndex=0,
+                         **{'aria-label': 'Commit history, newest first'}),
+                html.Div([
+                    html.Label('Selected commit', htmlFor='revert-commit-selector', className='fw-bold mb-2'),
+                    dcc.Dropdown(id='revert-commit-selector', placeholder='Choose a commit on the current branch...', clearable=True),
+                    html.Div([
+                        dbc.Button('Revert this commit', id='revert-commit-btn', n_clicks=0,
+                                   color='secondary', disabled=True),
+                        dbc.Button('Restore deck to this commit', id='preview-restore-btn', n_clicks=0,
+                                   color='primary', disabled=True),
+                    ], className='history-actions'),
+                    html.P('Revert undoes one regular commit. Restore brings the deck back to the selected snapshot, including root and merge commits.', className='git-help'),
+                ], className='history-selection'),
+                dcc.Store(id='restore-preview-data'),
+                dcc.Store(id='restore-result'),
+                html.Div([
+                    html.H3('Restore preview', className='git-section-title'),
+                    dcc.Loading(html.Div(id='restore-preview', role='status'), type='dot', delay_show=200),
+                    html.Div([
+                        dbc.Button('Cancel restore', id='cancel-restore-btn', n_clicks=0, color='secondary'),
+                        dbc.Button('Confirm Restore', id='confirm-restore-btn', n_clicks=0,
+                                   color='primary', disabled=True),
+                    ], className='history-actions'),
+                ], id='restore-preview-container', hidden=True),
+            ]),
+            dbc.ModalFooter(dbc.Button('Close', id='close-history-btn', n_clicks=0, color='secondary')),
+        ], id='history-modal', is_open=False, centered=True, size='lg'),
+
+        dbc.Modal([
+            dbc.ModalHeader(dbc.ModalTitle('Merge Branches'), close_button=False),
+            dbc.ModalBody([
+                dcc.Store(id='merge-preview-data'),
+                dcc.Store(id='merge-result'),
+                dcc.Loading(html.Div(id='merge-preview', role='status', className='merge-preview'),
+                            type='dot', delay_show=200),
+            ]),
+            dbc.ModalFooter([
+                dbc.Button('Cancel', id='cancel-merge-btn', n_clicks=0, color='secondary'),
+                dbc.Button('Confirm Merge', id='merge-confirm-btn', n_clicks=0, color='primary', disabled=True),
+            ]),
+        ], id='merge-modal', is_open=False, centered=True, size='lg'),
 
         # --- Set Commander Modal (Small) ---
         dbc.Modal([
@@ -172,7 +226,7 @@ def build_app_layout(available_decks, available_branches):
             dbc.ModalHeader(dbc.ModalTitle("Bulk Add Cards")),
             dbc.ModalBody([
                 html.P("Paste card names below (e.g., '1 Sol Ring' or just 'Sol Ring' on each line).", className="text-muted small mb-2"),
-                dbc.Textarea(id="bulk-add-textarea", placeholder="1 Sol Ring\n1 Arcane Signet\n...", className="mb-3 bulk-textarea"),
+                dbc.Textarea(id="bulk-add-textarea", placeholder="1 Sol Ring\n1 Arcane Signet\n...", className="mb-3 bulk-textarea", title="Ctrl+Enter or Command+Enter to add cards"),
             ]),
             dbc.ModalFooter([
                 dbc.Button("Cancel", id="close-bulk-add-modal-btn", className="me-auto", n_clicks=0, color="light"),
@@ -204,7 +258,12 @@ def build_app_layout(available_decks, available_branches):
             ])
         ], id="new-deck-modal", is_open=False, centered=True),
 
-        html.Div(id='git-status-message', className='status-banner status-success', children="Ready", role='status'),
+        html.Div([
+            html.Div(id='git-status-message', className='status-banner status-success', children='Ready', role='status'),
+            html.Button(html.Span(className='remove-mark', **{'aria-hidden': 'true'}),
+                        id='dismiss-status-btn', n_clicks=0, className='status-dismiss',
+                        title='Dismiss message', **{'aria-label': 'Dismiss message'}),
+        ], id='status-container', className='status-container'),
 
         html.Div([
             git_panel,
@@ -287,3 +346,37 @@ def build_deck_columns(grouped_cards, sort_by="name"):
             ], className='type-column'))
 
     return columns
+
+
+def build_merge_preview(preview, comparison_text='Card quantities compared with the target branch, including the sideboard.'):
+    if not preview.get('ok'):
+        return html.P(preview['message'], className='merge-direction')
+    rows = [html.Li([
+        html.Span(f"{change['delta']:+d}", className='merge-change-qty'),
+        html.Span(change['name']),
+        html.Span('Sideboard', className='merge-section-label') if change['section'] == 'sideboard' else None,
+    ], className='merge-change-added' if change['delta'] > 0 else 'merge-change-removed')
+        for change in preview['changes']]
+    return html.Div([
+        html.P(preview['message'], className='merge-direction'),
+        html.Div([
+            html.Span(f"(+{preview['added']}) added", className='merge-change-added'),
+            html.Span(f"(-{preview['removed']}) removed", className='merge-change-removed'),
+        ], className='merge-change-summary'),
+        html.P(comparison_text, className='git-help'),
+        html.P(f"Commander: {preview['commander_before'] or 'None'} → {preview['commander_after'] or 'None'}")
+            if preview.get('commander_before') != preview.get('commander_after') else None,
+        html.Ul(rows, className='merge-change-list') if rows else html.P('No card quantity changes.'),
+        html.Details([
+            html.Summary(f"Files changed ({len(preview['files'])})"),
+            html.Ul([html.Li(name) for name in preview['files']]),
+        ], className='merge-file-list'),
+    ])
+
+
+def build_restore_preview(preview):
+    return html.Div([
+        build_merge_preview(preview, 'Card changes from the current deck to the selected commit, including the sideboard.'),
+        html.P('meta.json will be removed because it did not exist in this commit.', className='git-help')
+            if preview.get('metadata_removed') else None,
+    ])

@@ -109,6 +109,48 @@ class GitActionsTest(unittest.TestCase):
             self.assertEqual(gm.get_commit_graph(path), [])
         self.assertIn('No commits', build_commit_graph([]).children)
 
+    def test_switch_blocks_staged_and_unstaged_changes(self):
+        active = self.repo.active_branch.name
+        self.repo.create_head('other')
+        for staged in (False, True):
+            with self.subTest(staged=staged):
+                self.commit('baseline\n')
+                self.deck.write_text('unsaved edit\n')
+                if staged:
+                    self.repo.index.add(['deck.txt'])
+                self.assertIn('Warning', gm.checkout_branch(self.path, 'other'))
+                self.assertEqual(self.repo.active_branch.name, active)
+                self.assertEqual(self.deck.read_text(), 'unsaved edit\n')
+
+    def test_switch_blocks_untracked_files_and_selector_stays_on_active_branch(self):
+        import app
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        active = self.repo.active_branch.name
+        self.repo.create_head('other')
+        notes = Path(self.path, 'notes.txt')
+        notes.write_text('unsaved notes')
+        with patch.object(app, 'DECK_REPO_PATH', str(Path(self.path).parent)), patch.object(
+                app, 'ctx', SimpleNamespace(triggered_id='branch-selector')):
+            result = app.manage_branches(Path(self.path).name, 0, 'other', None, '')
+        self.assertEqual(result[1], active)
+        self.assertIn('Warning', result[4]['message'])
+        self.assertEqual(self.repo.active_branch.name, active)
+        self.assertEqual(notes.read_text(), 'unsaved notes')
+        self.assertIn('On branch', gm.checkout_branch(self.path, active))
+
+    def test_clean_selector_switches_to_requested_branch(self):
+        import app
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        self.repo.create_head('other')
+        with patch.object(app, 'DECK_REPO_PATH', str(Path(self.path).parent)), patch.object(
+                app, 'ctx', SimpleNamespace(triggered_id='branch-selector')):
+            result = app.manage_branches(Path(self.path).name, 0, 'other', None, '')
+        self.assertEqual(result[1], 'other')
+        self.assertEqual(self.repo.active_branch.name, 'other')
+        self.assertIn('Checked out', result[4]['message'])
+
 
 if __name__ == '__main__':
     unittest.main()

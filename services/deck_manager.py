@@ -56,6 +56,18 @@ def get_grouped_deck_data(deck_file_path):
             add_row(key, card, removed, 'deleted')
     return grouped
 
+def add_card_from_search(deck_file_path, query):
+    """Use an explicit matching name, otherwise the first autocomplete result."""
+    query = (query or '').strip()
+    if not query:
+        return False, 'Enter a card name to search.'
+    suggestions = get_card_autocomplete(query)
+    if not suggestions:
+        return False, 'No matching cards found. Try a longer card name.'
+    name = next((name for name in suggestions if name.casefold() == query.casefold()), suggestions[0])
+    return bulk_add_cards(deck_file_path, f'1 {name}')
+
+
 def restore_deleted_card(deck_file_path, card_name, is_commander=False):
     """Restore one missing copy from HEAD, keeping its printing and tags."""
     committed = git_manager.get_committed_deck(deck_file_path)
