@@ -1,11 +1,11 @@
-document.addEventListener('mouseover', function (e) {
-    const cardItem = e.target.closest('.card-row');
-    if (cardItem) {
-        const imgSrc = cardItem.getAttribute('data-image');
-        const previewImg = document.getElementById('fixed-preview-img');
-        if (previewImg && imgSrc) {
-            previewImg.src = imgSrc;
-            previewImg.style.display = 'block';
-        }
+function previewCard(event) {
+    const card = event.target.closest('.card-row');
+    const preview = document.getElementById('fixed-preview-img');
+    const image = card && card.getAttribute('data-image');
+    if (preview && image) {
+        preview.src = image;
+        preview.style.display = 'block';
     }
-});
+}
+document.addEventListener('mouseover', previewCard);
+document.addEventListener('focusin', previewCard);

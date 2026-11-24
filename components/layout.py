@@ -17,16 +17,86 @@ def build_app_layout(available_decks, available_branches):
                 pass
         deck_options.append({'label': label, 'value': d})
 
+    git_panel = html.Aside([
+        html.Div([
+            html.H2("Git", className='git-panel-title'),
+            html.Span("Branches & history", className='git-help'),
+        ], className='git-panel-header'),
+        dcc.Store(id='git-action-refresh'),
+        html.Div(id='git-action-message', role='status', className='mb-3'),
+        html.Label("Current Branch", htmlFor="branch-selector", className="fw-bold mb-1"),
+        dcc.Dropdown(
+            id='branch-selector',
+            options=[{'label': b, 'value': b} for b in available_branches] + [{'label': '+ Create New Branch', 'value': '_create_new_'}],
+            value=available_branches[0] if available_branches else None,
+            clearable=False,
+            className="mb-2"
+        ),
+
+        # Hidden by default using Bootstrap 'd-none' instead of style dictionary
+        html.Div([
+            dbc.Input(id='new-branch-input', type='text', placeholder='New branch name...', autoComplete='off'),
+            dbc.Button('Create', id='create-branch-btn', n_clicks=0, color="secondary", className="ms-2")
+        ], id='create-branch-container', className='mb-4 d-none'),
+
+        html.Label("Commit Changes", htmlFor="commit-msg-input", className="fw-bold mb-1 mt-3"),
+        html.Div([
+            dbc.Input(id='commit-msg-input', type='text', placeholder='Commit message...', autoComplete='off'),
+            dbc.Button('Commit', id='commit-btn', n_clicks=0, color="primary", className="ms-2")
+        ], className='d-flex'),
+
+        html.H3("History", className="git-section-title"),
+        html.Pre(id='git-graph', className='git-output'),
+        html.H3("Pending changes", className="git-section-title"),
+        html.Pre(id='git-working-diff', className='git-output'),
+
+        html.Label("Merge Branch", htmlFor="merge-branch-selector", className="fw-bold mb-1 mt-3"),
+        html.Div([
+            dcc.Dropdown(
+                id='merge-branch-selector',
+                placeholder="Select branch to merge into current...",
+                clearable=False,
+                className="flex-grow-1"
+            ),
+            dbc.Button('Merge', id='merge-btn', n_clicks=0, color="warning", className="ms-2")
+        ], className='d-flex mb-4'),
+        html.Details([
+            html.Summary("Branch & undo actions"),
+            html.Div([
+                html.Label("Delete Branch", htmlFor="delete-branch-selector", className="fw-bold"),
+                dcc.Dropdown(id='delete-branch-selector', placeholder='Select a branch'),
+                html.P("Deletes the branch even if it has unmerged commits. Switch away from the current branch first.", className='git-help'),
+                dcc.ConfirmDialogProvider(
+                    children=dbc.Button('Delete Branch', color='danger', className='my-2'),
+                    id='delete-branch-confirm',
+                    message='Delete the selected branch, including any unmerged work?'
+                ),
+                html.Hr(),
+                html.Label("Revert a commit", htmlFor="revert-commit-selector", className="fw-bold"),
+                html.P("Creates a new commit that undoes the selected commit. Requires a clean working tree."),
+                dcc.Dropdown(id='revert-commit-selector', placeholder='Select a commit'),
+                dbc.Button('Revert Commit', id='revert-commit-btn', color='warning', className='my-2'),
+                html.Hr(),
+                html.P("Discard restores tracked files to the latest commit. Untracked files are kept."),
+                dcc.ConfirmDialogProvider(
+                    children=dbc.Button('Discard Uncommitted Changes', color='danger'),
+                    id='discard-changes-confirm',
+                    message='Permanently discard all staged and unstaged changes to tracked files?'
+                ),
+            ], className='git-advanced-body'),
+        ], className='git-advanced'),
+    ], id='git-panel', className='git-panel', **{'aria-label': 'Git management'})
+
     return html.Div([
         # Header Toolbar
         html.Header([
             html.H1("MTG GIT DECK", className="header-title"),
-            
+
             html.Div([
                 html.Button('+ New Deck', id='open-new-deck-modal-btn', n_clicks=0, className='action-btn btn-secondary header-btn'),
 
                 html.Div([
-                    html.Span("Deck", className="control-label"),
+                    html.Label("Deck", htmlFor="deck-selector", className="control-label"),
                     dcc.Dropdown(
                         id='deck-selector',
                         options=deck_options,
@@ -37,7 +107,7 @@ def build_app_layout(available_decks, available_branches):
                 ], className="control-unit"),
 
                 html.Div([
-                    html.Span("Sort By", className="control-label"),
+                    html.Label("Sort By", htmlFor="sort-selector", className="control-label"),
                     dcc.Dropdown(
                         id='sort-selector',
                         options=[{'label': 'Name', 'value': 'name'}, {'label': 'Mana', 'value': 'cmc'}],
@@ -47,8 +117,9 @@ def build_app_layout(available_decks, available_branches):
                     )
                 ], className="control-unit"),
 
-                # --- CARD SEARCH BAR (No Inline Styles) ---
+                # Card search
                 html.Div([
+                    html.Label("Add a card", htmlFor="add-card-input", className="visually-hidden"),
                     dcc.Input(
                         id='add-card-input',
                         type='text',
@@ -59,7 +130,7 @@ def build_app_layout(available_decks, available_branches):
                     ),
                     html.Datalist(id='add-card-autocomplete-list'),
                     dbc.Button('Add', id='add-card-btn', n_clicks=0, color="primary", className="header-btn ms-2")
-                ], className="d-flex align-items-center mx-3"),
+                ], className="card-search-group"),
                 # --------------------------------
 
                 # Manage Deck Dropdown
@@ -68,7 +139,6 @@ def build_app_layout(available_decks, available_branches):
                     children=[
                         dbc.DropdownMenuItem("Bulk Add Cards", id="open-bulk-add-modal-btn", n_clicks=0),
                         dbc.DropdownMenuItem("Set Commander", id="open-set-cmdr-modal-btn", n_clicks=0),
-                        dbc.DropdownMenuItem("Git Actions", id="open-git-modal-btn", n_clicks=0),
                         dbc.DropdownMenuItem(divider=True),
                         dbc.DropdownMenuItem("Remove all cards", id="menu-remove-all", n_clicks=0, className="text-danger fw-bold"),
                     ],
@@ -118,7 +188,7 @@ def build_app_layout(available_decks, available_branches):
             dbc.ModalBody([
                 html.Label("Deck Name (Required)", className="fw-bold mb-1"),
                 dbc.Input(id='new-deck-name-input', type='text', placeholder='e.g., My Slivers Deck', autoComplete='off', className="mb-4"),
-                
+
                 html.Label("Specify a Commander", className="fw-bold mb-1"),
                 dcc.Input(
                     id='new-deck-commander-input',
@@ -136,58 +206,34 @@ def build_app_layout(available_decks, available_branches):
             ])
         ], id="new-deck-modal", is_open=False, centered=True),
 
-        # --- Git Management Modal ---
-        dbc.Modal([
-            dbc.ModalHeader(dbc.ModalTitle("Git Management")),
-            dbc.ModalBody([
-                html.Label("Current Branch", className="fw-bold mb-1"),
-                dcc.Dropdown(
-                    id='branch-selector',
-                    options=[{'label': b, 'value': b} for b in available_branches] + [{'label': '+ Create New Branch', 'value': '_create_new_'}],
-                    value=available_branches[0] if available_branches else None,
-                    clearable=False,
-                    className="mb-2"
-                ),
-                
-                # Hidden by default using Bootstrap 'd-none' instead of style dictionary
-                html.Div([
-                    dbc.Input(id='new-branch-input', type='text', placeholder='New branch name...', autoComplete='off'),
-                    dbc.Button('Create', id='create-branch-btn', n_clicks=0, color="secondary", className="ms-2")
-                ], id='create-branch-container', className='mb-4 d-none'),
-                
-                html.Label("Commit Changes", className="fw-bold mb-1 mt-3"),
-                html.Div([
-                    dbc.Input(id='commit-msg-input', type='text', placeholder='Commit message...', autoComplete='off'),
-                    dbc.Button('Commit', id='commit-btn', n_clicks=0, color="primary", className="ms-2")
-                ], className='d-flex'),
-
-                html.Label("Merge Branch", className="fw-bold mb-1 mt-3"),
-                html.Div([
-                    dcc.Dropdown(
-                        id='merge-branch-selector',
-                        placeholder="Select branch to merge into current...",
-                        clearable=False,
-                        className="flex-grow-1"
-                    ),
-                    dbc.Button('Merge', id='merge-btn', n_clicks=0, color="warning", className="ms-2")
-                ], className='d-flex mb-4'),
-                
-            ]),
-            dbc.ModalFooter(
-                dbc.Button("Close", id="close-git-modal-btn", className="ms-auto", n_clicks=0)
-            )
-        ], id="git-modal", is_open=False, centered=True),
-
-        html.Div(id='git-status-message', className='status-banner status-success', children="Ready"),
+        html.Div(id='git-status-message', className='status-banner status-success', children="Ready", role='status'),
 
         html.Div([
+            git_panel,
+            html.Div([
+                html.Button(
+                    html.Span(className='sidebar-chevron', **{'aria-hidden': 'true'}),
+                    id='toggle-git-panel-btn', n_clicks=0, className='sidebar-toggle',
+                    title='Hide Git panel',
+                    **{'aria-label': 'Hide Git panel', 'aria-expanded': 'true', 'aria-controls': 'git-panel'}
+                ),
+            ], className='git-edge'),
             html.Div([
                 html.Div([
-                    html.Img(id='fixed-preview-img', alt="Hover a card to preview")
-                ], className='preview-card-container shadow-sm')
-            ], className='sidebar-preview'),
-            html.Div(id='deck-display', className='deck-columns-container')
-        ], className='main-layout')
+                    html.H2('Card preview', className='preview-heading'),
+                    html.Div([
+                        html.P('Hover or focus a card to preview it.', className='preview-empty'),
+                        html.Img(id='fixed-preview-img', alt="Hover a card to preview")
+                    ], className='preview-card-container')
+                ], className='sidebar-preview'),
+                dcc.Loading(html.Div(id='deck-display', className='deck-columns-container'), type='dot', delay_show=300, parent_className='deck-loading')
+            ], className='main-layout')
+        ], id='workspace', className='workspace'),
+        html.Footer([
+            html.Span('Cards', className='deck-stat-label'),
+            html.Strong('0', id='deck-card-count', className='deck-stat-value'),
+        ], className='deck-stats-bar', role='status',
+            title='Mainboard card count, including the commander and all copies.'),
     ])
 
 def build_deck_columns(grouped_cards, sort_by="name"):
@@ -197,12 +243,12 @@ def build_deck_columns(grouped_cards, sort_by="name"):
         if card_type in grouped_cards:
             cards = grouped_cards[card_type]
             total_count = sum(c['qty'] for c in cards)
-            
+
             if sort_by == 'cmc':
                 cards = sorted(cards, key=lambda c: (c['cmc'], c['name']))
             else:
                 cards = sorted(cards, key=lambda c: c['name'])
-            
+
             card_rows = []
             for c in cards:
                 card_rows.append(html.Div([
@@ -210,12 +256,12 @@ def build_deck_columns(grouped_cards, sort_by="name"):
                         html.Span(f"{c['qty']}", className='card-qty'),
                         html.Span(c['name'], className='card-name')
                     ], href=c.get('scryfall_uri', '#'), target="_blank", className='card-link'),
-                    html.Button("✖", id={'type': 'delete-card-btn', 'index': c['name']}, className='delete-btn')
+                    html.Button(html.Span(className='remove-mark', **{'aria-hidden': 'true'}), id={'type': 'delete-card-btn', 'index': c['name']}, className='delete-btn', title=f"Remove one {c['name']}", **{'aria-label': f"Remove one {c['name']}"})
                 ], className='card-row', **{'data-image': c['image_uri'] or ''}))
-            
+
             columns.append(html.Div([
-                html.Div(f"{card_type} ({total_count})", className='type-header'),
+                html.Div([html.Span(card_type), html.Span(str(total_count), className='type-count')], className='type-header'),
                 html.Div(card_rows)
-            ], className='type-column shadow-sm'))
-            
+            ], className='type-column'))
+
     return columns

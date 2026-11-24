@@ -19,10 +19,10 @@ def checkout_branch(deck_path, branch_name):
     repo = get_deck_repo(deck_path)
     if not repo:
         return "Not a Git repository."
-    
+
     if repo.is_dirty():
         return "Warning: Uncommitted changes in this deck!"
-    
+
     try:
         repo.git.checkout(branch_name)
         return f"Checked out branch: {branch_name}"
@@ -34,7 +34,7 @@ def get_active_branch(deck_path):
     repo = get_deck_repo(deck_path)
     if not repo:
         return "unknown"
-    return repo.active_branch.name
+    return "HEAD (detached)" if repo.head.is_detached else repo.active_branch.name
 
 
 def create_branch(deck_path, branch_name):
@@ -42,12 +42,11 @@ def create_branch(deck_path, branch_name):
     repo = get_deck_repo(deck_path)
     if not repo:
         return "Not a Git repository."
-    
+
     try:
-        # Create and checkout the new branch
-        new_branch = repo.create_head(branch_name)
-        repo.head.reference = new_branch
-        repo.head.reset(index=True, working_tree=True)
+        if repo.is_dirty(untracked_files=True):
+            return "Warning: Commit or discard changes before creating a branch."
+        repo.git.checkout('-b', branch_name)
         return f"Created and switched to new branch: {branch_name}"
     except Exception as e:
         return f"Error creating branch: {str(e)}"
@@ -57,10 +56,10 @@ def commit_changes(deck_path, commit_message):
     repo = get_deck_repo(deck_path)
     if not repo:
         return "Not a Git repository."
-    
+
     if not repo.is_dirty(untracked_files=True):
         return "No changes to commit."
-    
+
     try:
         # Stage all changes (including new untracked files)
         repo.git.add(A=True)
@@ -78,7 +77,11 @@ def init_deck_repo(deck_path):
         return None
 
 def merge_branch(deck_path, branch_to_merge):
-    import git # Ensure gitpython is imported at top of file
+    repo = get_deck_repo(deck_path)
+    if not repo:
+        return False, "Not a Git repository."
+    if repo.is_dirty(untracked_files=True) or os.path.exists(os.path.join(repo.git_dir, 'MERGE_HEAD')):
+        return False, "Commit changes and finish any merge before merging."
     try:
         repo = git.Repo(deck_path)
         # Attempt to merge the target branch into the current active branch
@@ -91,3 +94,72 @@ def merge_branch(deck_path, branch_to_merge):
         except:
             pass
         return False, f"Merge failed (conflict or error): {str(e)}"
+
+def get_history(deck_path):
+    """Return a bounded graph, commit choices, and working tree diff."""
+    repo = get_deck_repo(deck_path)
+    if not repo:
+        return "Not a Git repository.", [], ""
+    status = repo.git.status('--short') or "Working tree clean."
+    if not repo.head.is_valid():
+        return "No commits yet.", [], status
+    graph = repo.git.log('--all', '--graph', '--decorate', '--oneline',
+                         '--max-count=100', '--color=never')
+    commits = [{"label": f"{c.hexsha[:8]} {c.summary}", "value": c.hexsha}
+               for c in repo.iter_commits('HEAD', max_count=100) if len(c.parents) == 1]
+    diff = repo.git.diff('HEAD', '--no-ext-diff', '--no-color')
+    return graph, commits, status + ("\n\n" + diff if diff else "")
+
+
+def delete_branch(deck_path, branch_name):
+    repo = get_deck_repo(deck_path)
+    if not repo:
+        return False, "Not a Git repository."
+    if not branch_name or branch_name not in [b.name for b in repo.branches]:
+        return False, "Select an existing branch."
+    if not repo.head.is_detached and branch_name == repo.active_branch.name:
+        return False, "Cannot delete the current branch. Switch branches first."
+    try:
+        repo.delete_head(branch_name, force=True)
+        return True, f"Deleted branch '{branch_name}'."
+    except git.GitCommandError as exc:
+        return False, f"Branch was not deleted: {exc.stderr.strip()}"
+
+
+def discard_changes(deck_path):
+    """Restore tracked files to HEAD, preserving untracked files."""
+    repo = get_deck_repo(deck_path)
+    if not repo or not repo.head.is_valid():
+        return False, "No committed version to restore."
+    if repo.index.unmerged_blobs() or os.path.exists(os.path.join(repo.git_dir, 'MERGE_HEAD')):
+        return False, "Finish or abort the merge before discarding changes."
+    try:
+        repo.git.restore('--source=HEAD', '--staged', '--worktree', '--', '.')
+        return True, "Discarded tracked changes. Untracked files were preserved."
+    except git.GitCommandError as exc:
+        return False, f"Error discarding changes: {exc}"
+
+
+def revert_commit(deck_path, commit_sha):
+    """Undo a regular commit with a new commit, preserving history."""
+    repo = get_deck_repo(deck_path)
+    if not repo:
+        return False, "Not a Git repository."
+    if repo.is_dirty(untracked_files=True):
+        return False, "Commit or discard changes before reverting a commit."
+    try:
+        # Accept only full IDs exposed by history, never arbitrary revisions/options.
+        import re
+        if not commit_sha or not re.fullmatch(r'[0-9a-f]{40}', commit_sha):
+            return False, "Select a commit to revert."
+        commit = repo.commit(commit_sha)
+        if len(commit.parents) != 1:
+            return False, "Choose a regular commit; root and merge commits cannot be reverted here."
+        if not repo.is_ancestor(commit, repo.head.commit):
+            return False, "Choose a commit from the current branch's history."
+        repo.git.revert('--no-edit', commit.hexsha)
+        return True, f"Reverted {commit.hexsha[:8]} with a new commit."
+    except (git.GitCommandError, ValueError) as exc:
+        if os.path.exists(os.path.join(repo.git_dir, 'REVERT_HEAD')):
+            repo.git.revert('--abort')
+        return False, f"Revert failed: {exc}"

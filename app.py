@@ -29,27 +29,27 @@ app.layout = layout.build_app_layout(available_decks, initial_branches)
      Output('merge-branch-selector', 'value')],
     [Input('deck-selector', 'value'),
      Input('create-branch-btn', 'n_clicks'),
-     Input('branch-selector', 'value')],
+     Input('branch-selector', 'value'),
+     Input('git-action-refresh', 'data')],
     [State('new-branch-input', 'value')]
 )
-def manage_branches(selected_deck, create_clicks, selected_branch, new_branch_name):
+def manage_branches(selected_deck, create_clicks, selected_branch, action_refresh, new_branch_name):
     if not selected_deck:
         return [], None, "", 'd-none', [], None
-    
+
     deck_path = os.path.join(DECK_REPO_PATH, selected_deck)
     triggered = ctx.triggered_id
-    
+
     container_class = 'mb-4 d-none'
-    
+
     # Process Creation first so the new branch appears in our branches list
     if triggered == 'create-branch-btn' and new_branch_name:
         git_manager.create_branch(deck_path, new_branch_name)
-        git_manager.checkout_branch(deck_path, new_branch_name)
-        selected_branch = new_branch_name
-    
+        selected_branch = git_manager.get_active_branch(deck_path)
+
     branches = git_manager.get_branches(deck_path)
     active_branch = git_manager.get_active_branch(deck_path)
-    
+
     # --- FIX: Stop overriding the user's selection ---
     if triggered == 'branch-selector':
         if selected_branch == '_create_new_':
@@ -58,22 +58,22 @@ def manage_branches(selected_deck, create_clicks, selected_branch, new_branch_na
         else:
             val = selected_branch  # Respect the new branch being switched to!
     elif triggered == 'create-branch-btn' and new_branch_name:
-        val = new_branch_name
+        val = active_branch
     else:
         # Initial load or changing to a completely different deck
         val = active_branch if active_branch in branches else (branches[0] if branches else None)
-        
+
     # Main selector options
     options = [{'label': b, 'value': b} for b in branches]
     options.append({'label': '+ Create New Branch', 'value': '_create_new_'})
-    
+
     # Merge selector options (exclude the branch we are currently actively switching to)
     current_for_merge = val if val != '_create_new_' else active_branch
     merge_options = [{'label': b, 'value': b} for b in branches if b != current_for_merge]
     merge_val = merge_options[0]['value'] if merge_options else None
-    
+
     reset_new_branch = "" if triggered == 'create-branch-btn' else (new_branch_name or "")
-    
+
     return options, val, reset_new_branch, container_class, merge_options, merge_val
 
 @app.callback(
@@ -84,41 +84,40 @@ def manage_branches(selected_deck, create_clicks, selected_branch, new_branch_na
      Output('commit-msg-input', 'value'),
      Output('bulk-add-textarea', 'value'),
      Output('set-cmdr-input', 'value'),
-     Output('add-card-input', 'value')], # <-- Added Output to clear search bar
+     Output('add-card-input', 'value'),
+     Output('deck-card-count', 'children')],
     [Input('branch-selector', 'value'),
-     Input('create-branch-btn', 'n_clicks'),
+     Input('git-action-refresh', 'data'),
      Input('commit-btn', 'n_clicks'),
      Input('merge-btn', 'n_clicks'),
      Input('bulk-add-submit-btn', 'n_clicks'),
      Input('menu-remove-all', 'n_clicks'),
      Input('submit-cmdr-btn', 'n_clicks'),
      Input('add-card-btn', 'n_clicks'),  # <-- Added Add Button Input
-     Input({'type': 'delete-card-btn', 'index': ALL}, 'n_clicks'), 
-     Input('sort-selector', 'value')],
-    [State('deck-selector', 'value'),
-     State('commit-msg-input', 'value'),
+     Input({'type': 'delete-card-btn', 'index': ALL}, 'n_clicks'),
+     Input('sort-selector', 'value'),
+     Input('deck-selector', 'value')],
+    [State('commit-msg-input', 'value'),
      State('bulk-add-textarea', 'value'),
      State('set-cmdr-input', 'value'),
      State('new-branch-input', 'value'),
      State('merge-branch-selector', 'value'),
      State('add-card-input', 'value')]   # <-- Added Search Bar State
 )
-def update_deck_and_commit(selected_branch, create_clicks, commit_clicks, merge_clicks, bulk_clicks, remove_all_clicks, cmdr_clicks, add_card_clicks, delete_clicks, sort_by, selected_deck, commit_msg, bulk_add_text, change_cmdr_name, new_branch_name, merge_branch_name, add_card_name): 
+def update_deck_and_commit(selected_branch, action_refresh, commit_clicks, merge_clicks, bulk_clicks, remove_all_clicks, cmdr_clicks, add_card_clicks, delete_clicks, sort_by, selected_deck, commit_msg, bulk_add_text, change_cmdr_name, new_branch_name, merge_branch_name, add_card_name):
     if not selected_branch or not selected_deck:
-        return "Please select both a deck and a branch.", "status-banner status-warning", [], "", "", "", "", ""
-    
+        return "Please select both a deck and a branch.", "status-banner status-warning", [], "", "", "", "", "", 0
+
     deck_path = os.path.join(DECK_REPO_PATH, selected_deck)
     deck_file_path = os.path.join(deck_path, "deck.txt")
     triggered_id = ctx.triggered_id
     msg = "Deck loaded."
-    
+
     # Route interactions
     if triggered_id == 'branch-selector':
         if selected_branch == '_create_new_':
             return dash.no_update
         msg = git_manager.checkout_branch(deck_path, selected_branch)
-    elif triggered_id == 'create-branch-btn' and new_branch_name:
-        msg = f"Created and switched to branch '{new_branch_name}'."
     elif triggered_id == 'merge-btn' and merge_branch_name:
         success, msg = git_manager.merge_branch(deck_path, merge_branch_name)
     elif triggered_id == 'commit-btn':
@@ -133,30 +132,33 @@ def update_deck_and_commit(selected_branch, create_clicks, commit_clicks, merge_
     elif triggered_id == 'submit-cmdr-btn':
         success, msg = deck_manager.change_commander(deck_file_path, change_cmdr_name)
     elif isinstance(triggered_id, dict) and triggered_id.get('type') == 'delete-card-btn':
+        if not ctx.triggered[0].get('value'):
+            return no_update
         card_to_delete = triggered_id.get('index')
         success, msg = deck_manager.remove_card_from_deck(deck_file_path, card_to_delete)
     elif triggered_id == 'sort-selector':
         msg = f"Deck sorted by {sort_by}."
-        
+
     banner_class = "status-banner status-warning" if ("Warning" in msg or "Error" in msg or "Not" in msg or "Failed" in msg or "conflict" in msg) else "status-banner status-success"
-    
+
     if not os.path.exists(deck_file_path):
-        return msg, banner_class, [html.Div(f"Error: {deck_file_path} not found.")], "", "", "", "", ""
-    
+        return msg, banner_class, [html.Div(f"Error: {deck_file_path} not found.")], "", "", "", "", "", 0
+
     grouped_cards = deck_manager.get_grouped_deck_data(deck_file_path)
-    columns = layout.build_deck_columns(grouped_cards, sort_by=sort_by) 
-    
+    columns = layout.build_deck_columns(grouped_cards, sort_by=sort_by)
+
     commander_src = ""
     if "Commander" in grouped_cards and grouped_cards["Commander"]:
         commander_src = grouped_cards["Commander"][0].get("image_uri", "")
-            
+
     # Reset input fields only if they were just fired
     reset_commit = "" if triggered_id == 'commit-btn' else (commit_msg or "")
-    reset_bulk = "" if triggered_id == 'bulk-add-submit-btn' else (bulk_add_text or "") 
-    reset_cmdr = "" if triggered_id == 'submit-cmdr-btn' else (change_cmdr_name or "") 
+    reset_bulk = "" if triggered_id == 'bulk-add-submit-btn' else (bulk_add_text or "")
+    reset_cmdr = "" if triggered_id == 'submit-cmdr-btn' else (change_cmdr_name or "")
     reset_add_card = "" if triggered_id == 'add-card-btn' else (add_card_name or "")
-    
-    return msg, banner_class, columns, commander_src, reset_commit, reset_bulk, reset_cmdr, reset_add_card
+
+    card_count = sum(card['qty'] for cards in grouped_cards.values() for card in cards)
+    return msg, banner_class, columns, commander_src, reset_commit, reset_bulk, reset_cmdr, reset_add_card, card_count
 
 @app.callback(
     Output("bulk-add-modal", "is_open"),
@@ -174,15 +176,18 @@ def toggle_bulk_add_modal(open_clicks, close_clicks, submit_clicks, is_open):
     return is_open
 
 @app.callback(
-    Output("git-modal", "is_open"),
-    [Input("open-git-modal-btn", "n_clicks"), 
-     Input("close-git-modal-btn", "n_clicks")],
-    [State("git-modal", "is_open")],
+    Output('workspace', 'className'),
+    Output('toggle-git-panel-btn', 'aria-label'),
+    Output('toggle-git-panel-btn', 'title'),
+    Output('toggle-git-panel-btn', 'aria-expanded'),
+    Input('toggle-git-panel-btn', 'n_clicks'),
 )
-def toggle_git_modal(open_clicks, close_clicks, is_open):
-    if open_clicks or close_clicks:
-        return not is_open
-    return is_open
+def toggle_git_panel(clicks):
+    hidden = bool((clicks or 0) % 2)
+    return ('workspace git-hidden' if hidden else 'workspace',
+            'Show Git panel' if hidden else 'Hide Git panel',
+            'Show Git panel' if hidden else 'Hide Git panel',
+            'false' if hidden else 'true')
 
 @app.callback(
     Output('new-deck-autocomplete-list', 'children'),
@@ -224,15 +229,15 @@ def update_add_card_autocomplete(search_term):
 def create_deck_callback(n_clicks, deck_name, commander_name):
     if not n_clicks:
         return no_update, no_update, no_update, no_update
-    
+
     if not deck_name:
         return no_update, no_update, "Deck Name is required.", "status-banner status-warning"
-    
+
     if not commander_name:
         return no_update, no_update, "Please provide a commander.", "status-banner status-warning"
-        
+
     success, msg = deck_manager.create_new_deck(deck_name, commander_name)
-    
+
     available_decks = deck_manager.get_available_decks()
     options = []
     for d in available_decks:
@@ -245,10 +250,10 @@ def create_deck_callback(n_clicks, deck_name, commander_name):
             except Exception:
                 pass
         options.append({'label': label, 'value': d})
-    
+
     banner_class = "status-banner status-warning" if not success else "status-banner status-success"
     selected_val = deck_manager._slugify(deck_name) if success else (available_decks[0] if available_decks else None)
-    
+
     return options, selected_val, msg, banner_class
 
 @app.callback(
@@ -281,6 +286,55 @@ def toggle_set_cmdr_modal(open_clicks, close_clicks, submit_clicks, is_open):
         return False
     return is_open
 
+
+@app.callback(
+    Output('git-action-refresh', 'data'),
+    Output('git-action-message', 'children'),
+    Input('delete-branch-confirm', 'submit_n_clicks'),
+    Input('revert-commit-btn', 'n_clicks'),
+    Input('discard-changes-confirm', 'submit_n_clicks'),
+    State('deck-selector', 'value'),
+    State('delete-branch-selector', 'value'),
+    State('revert-commit-selector', 'value'),
+    prevent_initial_call=True,
+)
+def run_git_action(delete_clicks, revert_clicks, discard_clicks, deck, branch, commit):
+    if not deck:
+        return no_update, 'Select a deck first.'
+    deck_path = os.path.join(DECK_REPO_PATH, deck)
+    if ctx.triggered_id == 'delete-branch-confirm':
+        success, message = git_manager.delete_branch(deck_path, branch)
+    elif ctx.triggered_id == 'revert-commit-btn':
+        success, message = git_manager.revert_commit(deck_path, commit)
+    else:
+        success, message = git_manager.discard_changes(deck_path)
+    import uuid
+    return uuid.uuid4().hex, dbc.Alert(message, color='success' if success else 'warning')
+
+
+@app.callback(
+    Output('git-graph', 'children'),
+    Output('git-working-diff', 'children'),
+    Output('delete-branch-selector', 'options'),
+    Output('delete-branch-selector', 'value'),
+    Output('revert-commit-selector', 'options'),
+    Output('revert-commit-selector', 'value'),
+    Input('workspace', 'className'),
+    Input('deck-display', 'children'),
+    Input('git-action-refresh', 'data'),
+    State('deck-selector', 'value'),
+)
+def refresh_git_panel(workspace_class, deck_display, refresh, deck):
+    if not deck:
+        return 'Select a deck.', '', [], None, [], None
+    path = os.path.join(DECK_REPO_PATH, deck)
+    try:
+        graph, commits, diff = git_manager.get_history(path)
+        active = git_manager.get_active_branch(path)
+        branches = [{'label': b, 'value': b} for b in git_manager.get_branches(path) if b != active]
+        return graph, diff, branches, None, commits, None
+    except Exception as exc:
+        return f'Unable to load history: {exc}', '', [], None, [], None
+
 if __name__ == '__main__':
     app.run(debug=True)
-
