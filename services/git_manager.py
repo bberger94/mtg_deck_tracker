@@ -182,9 +182,28 @@ def get_commit_graph(deck_path, limit=100):
     } for commit in (repo.commit(sha) for sha in shas)]
 
 
+def _printing_changes(before, after):
+    """Compare exact printings so shopping links retain set and collector number."""
+    from collections import Counter
+    changes = []
+    for section in ('mainboard', 'sideboard'):
+        old, new, cards_by_key = Counter(), Counter(), {}
+        for cards, counts in ((before[section], old), (after[section], new)):
+            for card in cards:
+                key = (card['name'].casefold(), card['set'].casefold(), card['number'].casefold())
+                cards_by_key[key] = card
+                counts[key] += card['qty']
+        for key in sorted(old.keys() | new.keys()):
+            delta = new[key] - old[key]
+            if delta:
+                card = cards_by_key[key]
+                changes.append({field: card[field] for field in ('name', 'set', 'number')} |
+                               {'delta': delta, 'section': section})
+    return changes
+
+
 def preview_merge(deck_path, source, target):
     """Calculate the actual three-way merge tree without touching branches or files."""
-    from collections import Counter
     from . import parser
     repo = get_deck_repo(deck_path)
     if not repo:
@@ -208,20 +227,7 @@ def preview_merge(deck_path, source, target):
             return parser.parse_deck_text(contents)
 
         before, after = read_deck(branches[target].commit.tree), read_deck(tree)
-        changes = []
-        for section in ('mainboard', 'sideboard'):
-            old = Counter()
-            new = Counter()
-            names = {}
-            for cards, counts in ((before[section], old), (after[section], new)):
-                for card in cards:
-                    key = card['name'].casefold()
-                    names[key] = card['name']
-                    counts[key] += card['qty']
-            for name in sorted(old.keys() | new.keys()):
-                delta = new[name] - old[name]
-                if delta:
-                    changes.append({'name': names[name], 'delta': delta, 'section': section})
+        changes = _printing_changes(before, after)
         files = repo.git.diff('--name-only', target_sha, tree_sha, '--').splitlines()
         dirty = repo.is_dirty(untracked_files=True) or _merge_operation_active(repo)
         up_to_date = repo.is_ancestor(source_sha, target_sha)
@@ -299,7 +305,6 @@ def get_restore_commits(deck_path, limit=100):
 def preview_deck_restore(deck_path, commit_sha):
     """Compare the current deck with a historical snapshot without modifying it."""
     import re
-    from collections import Counter
     from . import parser
     repo = get_deck_repo(deck_path)
     if not repo or not repo.head.is_valid():
@@ -329,18 +334,7 @@ def preview_deck_restore(deck_path, commit_sha):
             return {'ok': False, 'message': 'The selected commit does not contain deck.txt.'}
         before = parser.parse_deck_text(before_files['deck.txt']['text'] if before_files['deck.txt'] else '')
         after = parser.parse_deck_text(after_files['deck.txt']['text'])
-        changes = []
-        for section in ('mainboard', 'sideboard'):
-            old, new, names = Counter(), Counter(), {}
-            for cards, counts in ((before[section], old), (after[section], new)):
-                for card in cards:
-                    name = card['name'].casefold()
-                    names[name] = card['name']
-                    counts[name] += card['qty']
-            for name in sorted(old.keys() | new.keys()):
-                delta = new[name] - old[name]
-                if delta:
-                    changes.append({'name': names[name], 'delta': delta, 'section': section})
+        changes = _printing_changes(before, after)
         files = [name for name in RESTORE_FILES
                  if (before_files[name] or {}).get('id') != (after_files[name] or {}).get('id')]
         dirty = repo.is_dirty(untracked_files=True) or _merge_operation_active(repo)
@@ -390,7 +384,6 @@ def restore_deck_to_commit(deck_path, commit_sha, expected):
 
 def preview_branch_replacement(deck_path, source, target):
     """Compare source deck files directly with target; no merge ancestry is added."""
-    from collections import Counter
     from . import parser
     repo = get_deck_repo(deck_path)
     if not repo:
@@ -416,18 +409,7 @@ def preview_branch_replacement(deck_path, source, target):
             return {'ok': False, 'mode': 'replace', 'message': 'The source branch does not contain deck.txt.'}
         before = parser.parse_deck_text(before_files['deck.txt'][2] if before_files['deck.txt'] else '')
         after = parser.parse_deck_text(after_files['deck.txt'][2])
-        changes = []
-        for section in ('mainboard', 'sideboard'):
-            old, new, names = Counter(), Counter(), {}
-            for cards, counts in ((before[section], old), (after[section], new)):
-                for card in cards:
-                    key = card['name'].casefold()
-                    names[key] = card['name']
-                    counts[key] += card['qty']
-            for name in sorted(old.keys() | new.keys()):
-                delta = new[name] - old[name]
-                if delta:
-                    changes.append({'name': names[name], 'delta': delta, 'section': section})
+        changes = _printing_changes(before, after)
         files = [name for name in RESTORE_FILES if before_files[name] != after_files[name]]
         dirty = repo.is_dirty(untracked_files=True) or _merge_operation_active(repo)
         message = ('Commit or discard uncommitted changes and finish any Git operation before replacing a deck.' if dirty

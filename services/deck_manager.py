@@ -78,9 +78,18 @@ def get_deck_slug_for_id(deck_id):
 def _mass_entry_card_name(name):
     return re.split(r'\s+//?\s+', name, maxsplit=1)[0]
 
+def _mass_entry_line(card, quantity):
+    entry = f"{quantity} {_mass_entry_card_name(card['name'])}"
+    if card.get('set') and card.get('number'):
+        product = scryfall_cache.get_tcgplayer_product(card['name'], card['set'], card['number'])
+        if product['exact'] and product['product_id']:
+            return f"{quantity}-{product['product_id']}"
+        entry += f" [{card['set'].upper()}] {card['number']}"
+    return entry
+
 def build_mass_entry_url_for_changes(changes):
     entries = [
-        f"{change['delta']} {_mass_entry_card_name(change['name'])}"
+        _mass_entry_line(change, change['delta'])
         for change in changes or []
         if change.get('delta', 0) > 0
     ]
@@ -93,7 +102,7 @@ def build_mass_entry_url(deck_slug):
     deck_path = os.path.join(DECK_REPO_PATH, deck_slug, 'deck.txt')
     deck = parser.parse_deck(deck_path)
     entries = [
-        f"{card['qty']} {_mass_entry_card_name(card['name'])}"
+        _mass_entry_line(card, card['qty'])
         for section in ('mainboard', 'sideboard')
         for card in deck[section]
     ]

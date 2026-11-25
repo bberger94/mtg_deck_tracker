@@ -14,6 +14,10 @@ from components import layout
 
 class DeckLibraryTest(unittest.TestCase):
     def setUp(self):
+        lookup = patch.object(deck_manager.scryfall_cache, 'get_tcgplayer_product',
+                              return_value={'exact': False, 'product_id': None, 'url': ''})
+        lookup.start()
+        self.addCleanup(lookup.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -54,8 +58,18 @@ class DeckLibraryTest(unittest.TestCase):
         params = parse_qs(parsed.query)
         self.assertEqual(params['productline'], ['Magic'])
         self.assertEqual(params['c'], [
-            '1 Commander||4 Forest||2 Side Card'
+            '1 Commander [TST] 1||4 Forest [TST] 2||2 Side Card [TST] 3'
         ])
+
+    def test_deck_shopping_uses_product_ids_for_both_sections(self):
+        with patch.object(deck_manager.scryfall_cache, 'get_tcgplayer_product', side_effect=[
+                {'exact': True, 'product_id': 101},
+                {'exact': True, 'product_id': 202},
+                {'exact': True, 'product_id': 303}]):
+            url = deck_manager.build_mass_entry_url('alpha')
+        params = parse_qs(urlparse(url).query)
+        self.assertEqual(params['productline'], ['Magic'])
+        self.assertEqual(params['c'], ['1-101||4-202||2-303'])
 
     def test_mass_entry_url_uses_front_face_for_double_faced_cards(self):
         (self.deck / 'deck.txt').write_text(
@@ -64,7 +78,7 @@ class DeckLibraryTest(unittest.TestCase):
         )
         params = parse_qs(urlparse(deck_manager.build_mass_entry_url('alpha')).query)
         self.assertEqual(params['c'], [
-            '2 Darkbore Pathway||1 Valentin, Dean of the Vein'
+            '2 Darkbore Pathway [TST] 1||1 Valentin, Dean of the Vein [TST] 2'
         ])
 
     def test_reading_dirty_deck_preserves_edits_and_reports_current_count(self):

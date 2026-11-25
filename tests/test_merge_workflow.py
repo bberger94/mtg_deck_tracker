@@ -12,6 +12,10 @@ from components import layout
 
 class MergeWorkflowTest(unittest.TestCase):
     def setUp(self):
+        lookup = patch.object(deck_manager.scryfall_cache, 'get_tcgplayer_product',
+                              return_value={'exact': False, 'product_id': None, 'url': ''})
+        lookup.start()
+        self.addCleanup(lookup.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.path = Path(self.tmp.name)
@@ -68,6 +72,35 @@ class MergeWorkflowTest(unittest.TestCase):
         rendered = layout.build_merge_preview(preview, shop_url=shop_url)
         link = next(child for child in rendered.children if getattr(child, 'children', None) == 'Shop additions')
         self.assertEqual(link.href, shop_url)
+
+    def test_printing_swap_preserves_exact_version_in_shopping_link(self):
+        self.repo.git.checkout('source')
+        self.save(self.source_text.replace('1 Card A (TST) 2', '1 Card A (NEW) 123a'), 'Change printing')
+        self.repo.git.checkout(self.target)
+        before = self.state()
+        preview = gm.preview_merge(str(self.path), 'source', self.target)
+        self.assertTrue(preview['can_merge'], preview)
+        swaps = [c for c in preview['changes'] if c['name'] == 'Card A']
+        self.assertEqual({(c['set'], c['number'], c['delta']) for c in swaps},
+                         {('TST', '2', -1), ('NEW', '123a', 1)})
+        entries = parse_qs(urlparse(deck_manager.build_mass_entry_url_for_changes(preview['changes'])).query)['c'][0].split('||')
+        self.assertIn('1 Card A [NEW] 123a', entries)
+        self.assertIn('2 Added Card [TST] 99', entries)
+        self.assertNotIn('1 Card A [TST] 2', entries)
+        self.assertEqual(self.state(), before)
+
+    def test_shop_additions_uses_exact_product_ids_and_preserves_unmapped_cards(self):
+        changes = [
+            {'name': 'Known', 'set': 'MH3', 'number': '458', 'delta': 2},
+            {'name': 'Unknown', 'set': 'PLST', 'number': 'MH1-164', 'delta': 1},
+            {'name': 'Removed', 'set': 'MH3', 'number': '1', 'delta': -1},
+        ]
+        with patch.object(deck_manager.scryfall_cache, 'get_tcgplayer_product', side_effect=[
+                {'exact': True, 'product_id': 552881},
+                {'exact': False, 'product_id': None}]) as lookup:
+            url = deck_manager.build_mass_entry_url_for_changes(changes)
+        self.assertEqual(parse_qs(urlparse(url).query)['c'], ['2-552881||1 Unknown [PLST] MH1-164'])
+        self.assertEqual(lookup.call_count, 2)
 
     def test_no_shop_link_when_preview_has_no_additions(self):
         self.assertIsNone(deck_manager.build_mass_entry_url_for_changes([
