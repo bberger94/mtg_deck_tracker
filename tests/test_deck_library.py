@@ -71,6 +71,39 @@ class DeckLibraryTest(unittest.TestCase):
         self.assertEqual(params['productline'], ['Magic'])
         self.assertEqual(params['c'], ['1-101||4-202||2-303'])
 
+    def test_uncommitted_shopping_counts_staged_and_unstaged_additions(self):
+        file = self.deck / 'deck.txt'
+        file.write_text('1 Commander (TST) 1\n5 Forest (TST) 2\nSIDEBOARD:\n2 Side Card (TST) 3\n')
+        self.repo.index.add(['deck.txt'])
+        file.write_text('1 Commander (TST) 1\n7 Forest (TST) 2\nSIDEBOARD:\n1 Side Card (TST) 3\n2 New Card (NEW) 12\n')
+        before = self.repo.git.status('--porcelain')
+        url = deck_manager.build_uncommitted_mass_entry_url('alpha')
+        self.assertEqual(parse_qs(urlparse(url).query)['c'], ['3 Forest [TST] 2||2 New Card [NEW] 12'])
+        self.assertEqual(self.repo.git.status('--porcelain'), before)
+        self.repo.git.add(A=True)
+        self.repo.index.commit('Commit additions')
+        self.assertIsNone(deck_manager.build_uncommitted_mass_entry_url('alpha'))
+
+    def test_uncommitted_shopping_ignores_section_moves_and_detects_printing_swaps(self):
+        file = self.deck / 'deck.txt'
+        file.write_text('1 Commander (TST) 1\nSIDEBOARD:\n4 Forest (TST) 2\n2 Side Card (TST) 3\n')
+        self.assertIsNone(deck_manager.build_uncommitted_mass_entry_url('alpha'))
+        file.write_text(file.read_text().replace('4 Forest (TST) 2', '4 Forest (NEW) 9'))
+        with patch.object(deck_manager.scryfall_cache, 'get_tcgplayer_product',
+                          return_value={'exact': True, 'product_id': 999}):
+            url = deck_manager.build_uncommitted_mass_entry_url('alpha')
+        self.assertEqual(parse_qs(urlparse(url).query)['c'], ['4-999'])
+
+    def test_uncommitted_shopping_uses_current_branch_head(self):
+        self.repo.git.checkout('-b', 'feature-shopping')
+        file = self.deck / 'deck.txt'
+        file.write_text(file.read_text().replace('4 Forest', '5 Forest'))
+        self.repo.git.add(A=True)
+        self.repo.index.commit('Feature baseline')
+        file.write_text(file.read_text().replace('5 Forest', '6 Forest'))
+        url = deck_manager.build_uncommitted_mass_entry_url('alpha')
+        self.assertEqual(parse_qs(urlparse(url).query)['c'], ['1 Forest [TST] 2'])
+
     def test_mass_entry_url_uses_front_face_for_double_faced_cards(self):
         (self.deck / 'deck.txt').write_text(
             '2 Darkbore Pathway / Slitherbore Pathway (TST) 1\n'

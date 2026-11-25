@@ -130,11 +130,19 @@ def build_app_layout(catalog, available_branches=()):
                         className='action-btn btn-secondary header-btn'),
         ], className='top-bar'),
         html.Nav([
-            dcc.Link('All decks', href='/', className='back-to-decks'),
+            dcc.Link('All Decks', href='/', className='back-to-decks'),
             html.Span('/', className='breadcrumb-divider', **{'aria-hidden': 'true'}),
             html.H1(id='current-deck-name'),
-            html.A('Shop decklist', id='shop-decklist-link', href='#', target='_blank',
-                   rel='noopener noreferrer', className='shop-decklist-link', hidden=True),
+            html.Span('/', className='breadcrumb-divider', **{'aria-hidden': 'true'}),
+            html.Span(id='current-deck-branch', className='deck-branch', hidden=True,
+                      **{'aria-label': 'Current branch'}),
+            html.Div([
+                html.A('Shop decklist', id='shop-decklist-link', href='#', target='_blank',
+                       rel='noopener noreferrer', className='shop-decklist-link', hidden=True),
+                html.A('Shop uncommitted additions', id='shop-uncommitted-link',
+                       target='_blank', rel='noopener noreferrer', role='link', tabIndex=-1,
+                       className='shop-uncommitted-link', **{'aria-disabled': 'true'}),
+            ], className='deck-shopping-actions'),
         ], id='deck-navigation', className='deck-navigation', hidden=True,
             **{'aria-label': 'Deck navigation'}),
 

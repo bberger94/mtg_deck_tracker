@@ -413,9 +413,19 @@ body:has(.modal.show) .modal { padding-top: calc(var(--status-height, 0px) + 12p
 .back-to-decks { color: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; }
 .back-to-decks:hover { text-decoration: underline; text-underline-offset: 3px; }
 .breadcrumb-divider { color: var(--muted); }
+.deck-branch { color: var(--accent); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
 #current-deck-name { margin: 0; color: var(--ink); font-size: 14px; line-height: 1.4; font-weight: 600; letter-spacing: normal; text-transform: none; overflow-wrap: anywhere; }
 .shop-decklist-link { margin-left: auto; color: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; }
 .shop-decklist-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.deck-shopping-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-left: auto; }
+.deck-shopping-actions .shop-decklist-link { margin-left: 0; }
+.shop-uncommitted-link { display: inline-flex; align-items: center; min-height: 38px; padding: 8px 12px; border-radius: var(--radius); background: #21613b; color: white; font-weight: 600; text-decoration: none; }
+.shop-uncommitted-link:hover { background: #17482b; color: white; }
+.shop-uncommitted-link[aria-disabled="true"] { background: var(--surface-muted); color: var(--muted); cursor: not-allowed; }
+@media (max-width: 767px) {
+    .deck-navigation { flex-wrap: wrap; }
+    .deck-shopping-actions { flex-basis: 100%; margin-left: 0; }
+}
 .merge-shop-link.btn {
     display: inline-flex;
     align-items: center;

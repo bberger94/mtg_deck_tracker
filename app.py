@@ -17,6 +17,37 @@ app = dash.Dash(__name__, external_stylesheets=[dbc.themes.LUX])
 # The library is the entry point; no deck is selected until a deck route opens.
 app.layout = layout.build_app_layout(deck_manager.get_deck_catalog())
 
+@app.callback(
+    Output('current-deck-branch', 'children'),
+    Output('current-deck-branch', 'hidden'),
+    Input('selected-deck', 'data'),
+    Input('branch-result', 'data'),
+    Input('git-action-refresh', 'data'),
+)
+def refresh_current_branch(selected_deck, branch_result, action_refresh):
+    if not selected_deck:
+        return '', True
+    branch = git_manager.get_active_branch(os.path.join(DECK_REPO_PATH, selected_deck))
+    return branch, False
+
+
+@app.callback(
+    Output('shop-uncommitted-link', 'href'),
+    Output('shop-uncommitted-link', 'aria-disabled'),
+    Output('shop-uncommitted-link', 'tabIndex'),
+    Input('deck-display', 'children'),
+    Input('selected-deck', 'data'),
+)
+def refresh_uncommitted_shopping(deck_display, selected_deck):
+    if not selected_deck:
+        return None, 'true', -1
+    try:
+        url = deck_manager.build_uncommitted_mass_entry_url(selected_deck)
+    except OSError:
+        return None, 'true', -1
+    return url, 'false' if url else 'true', 0 if url else -1
+
+
 def make_notice(message, success=None, notify=True):
     return {'message': message, 'success': success, 'notify': notify, 'token': uuid.uuid4().hex}
 

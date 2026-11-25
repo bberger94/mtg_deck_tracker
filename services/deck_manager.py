@@ -111,6 +111,17 @@ def build_mass_entry_url(deck_slug):
     query = urlencode({'productline': 'Magic', 'c': '||'.join(entries)})
     return f'https://www.tcgplayer.com/massentry?{query}'
 
+def build_uncommitted_mass_entry_url(deck_slug):
+    """Shop positive printing deltas in the working deck relative to HEAD."""
+    deck_path = os.path.join(DECK_REPO_PATH, deck_slug, 'deck.txt')
+    current = parser.parse_deck(deck_path)
+    committed = git_manager.get_committed_deck(deck_path)
+    baseline = parser.parse_deck_text(committed or '')
+    # Moving a card between mainboard and sideboard requires no extra copy.
+    before = {'mainboard': baseline['mainboard'] + baseline['sideboard'], 'sideboard': []}
+    after = {'mainboard': current['mainboard'] + current['sideboard'], 'sideboard': []}
+    return build_mass_entry_url_for_changes(git_manager._printing_changes(before, after))
+
 def get_deck_catalog():
     """Summarize decks locally; opening the library must not fetch every card."""
     from collections import Counter
