@@ -6,7 +6,7 @@ import dash
 from dash import Input, Output, State, ctx, html, ALL, no_update
 import dash_bootstrap_components as dbc
 
-from config import DECK_REPO_PATH
+from config import DEBUG_MODE, DECK_REPO_PATH, PORT
 from services import deck_manager, git_manager
 from components import layout
 from components.git_graph import build_commit_graph
@@ -299,8 +299,9 @@ def create_deck_callback(n_clicks, deck_name, commander_name):
         return no_update, make_notice('Deck Name is required.', False)
     if not commander_name:
         return no_update, make_notice('Please provide a commander.', False)
-    success, message = deck_manager.create_new_deck(deck_name, commander_name)
-    deck_id = deck_manager.get_deck_id(deck_manager._slugify(deck_name)) if success else None
+    folder_id = deck_manager.new_deck_id()
+    success, message = deck_manager.create_new_deck(deck_name, commander_name, deck_id=folder_id)
+    deck_id = deck_manager.get_deck_id(folder_id) if success else None
     path = '/decks/' + deck_id if deck_id else no_update
     return path, make_notice(message, success)
 
@@ -659,4 +660,4 @@ def render_status(branch, deck, git_action, new_deck, history, preview, restore_
 
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run(host='127.0.0.1', debug=DEBUG_MODE, port=PORT)

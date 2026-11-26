@@ -5,6 +5,8 @@ import requests
 import base64
 import time
 import uuid
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 from config import DECK_REPO_PATH, SCRYFALL_API_BASE, SCRYFALL_USER_AGENT
 from . import parser
@@ -23,6 +25,13 @@ def get_available_decks():
 def _encode_deck_id(deck_uuid):
     return base64.urlsafe_b64encode(deck_uuid.bytes).decode('ascii').rstrip('=')
 
+def new_deck_id():
+    return _encode_deck_id(uuid.uuid4())
+
+def is_deck_id(value):
+    parsed = _parse_deck_id(value)
+    return parsed is not None and value == _encode_deck_id(parsed)
+
 def _parse_deck_id(deck_id):
     try:
         return uuid.UUID(deck_id)
@@ -36,10 +45,12 @@ def _parse_deck_id(deck_id):
         return deck_uuid if _encode_deck_id(deck_uuid) == deck_id else None
 
 def get_deck_id(deck_slug):
-    """Return a stable, compact UUID stored outside versioned deck files."""
+    """Use the repository directory ID, or the sidecar for a legacy directory."""
     path = os.path.join(DECK_REPO_PATH, deck_slug)
     if not os.path.isdir(path):
         return None
+    if is_deck_id(deck_slug):
+        return deck_slug
 
     id_path = os.path.join(path, '.deck-id')
     try:
@@ -70,6 +81,9 @@ def get_deck_slug_for_id(deck_id):
     target_uuid = _parse_deck_id(deck_id)
     if target_uuid is None:
         return None
+    folder_id = _encode_deck_id(target_uuid)
+    if (Path(DECK_REPO_PATH) / folder_id / 'deck.txt').is_file():
+        return folder_id
     for slug in get_available_decks():
         if _parse_deck_id(get_deck_id(slug)) == target_uuid:
             return slug
@@ -122,12 +136,12 @@ def build_uncommitted_mass_entry_url(deck_slug):
     after = {'mainboard': current['mainboard'] + current['sideboard'], 'sideboard': []}
     return build_mass_entry_url_for_changes(git_manager._printing_changes(before, after))
 
-def get_deck_catalog():
+def get_deck_catalog(slugs=None):
     """Summarize decks locally; opening the library must not fetch every card."""
     from collections import Counter
     cache = scryfall_cache.load_cache()
     decks = []
-    for slug in get_available_decks():
+    for slug in get_available_decks() if slugs is None else slugs:
         path = os.path.join(DECK_REPO_PATH, slug)
         deck_id = get_deck_id(slug)
         name = slug
@@ -395,49 +409,48 @@ def change_commander(deck_file_path, new_commander_name):
             
     return False, f"Commander '{new_commander_name}' not found on Scryfall."
 
-def _slugify(name):
-    slug = name.lower()
-    slug = re.sub(r'[^a-z0-9\s-]', '', slug)
-    slug = re.sub(r'[\s]+', '-', slug).strip('-')
-    return slug
-
-def create_new_deck(deck_name, commander_name):
-    if not deck_name or not commander_name:
+def create_new_deck(deck_name, commander_name, deck_id=None):
+    if not isinstance(deck_name, str) or not isinstance(commander_name, str) or not deck_name.strip() or not commander_name.strip():
         return False, "Deck name and commander are required."
-    
-    deck_slug = _slugify(deck_name)
-    if not deck_slug: return False, "Invalid deck name."
-
-    deck_path = os.path.join(DECK_REPO_PATH, deck_slug)
-    if os.path.exists(deck_path): return False, f"A deck slug '{deck_slug}' already exists."
-        
-    os.makedirs(deck_path, exist_ok=True)
-    repo = git_manager.init_deck_repo(deck_path)
-    if not repo: return False, "Failed to initialize Git repository."
-        
-    headers = {"User-Agent": SCRYFALL_USER_AGENT}
-    resp = requests.get(f"{SCRYFALL_API_BASE}/cards/named?fuzzy={requests.utils.quote(commander_name)}", headers=headers)
-    
-    if resp.status_code != 200:
-        return False, f"Could not find commander '{commander_name}' on Scryfall."
-        
-    data = resp.json()
-    card_line = f"1 {data['name']} ({data['set'].upper()}) {data['collector_number']}\n"
-    
-    deck_file_path = os.path.join(deck_path, "deck.txt")
-    with open(deck_file_path, 'w', encoding='utf-8') as f: f.write(card_line)
-        
-    meta_file_path = os.path.join(deck_path, "meta.json")
-    with open(meta_file_path, 'w', encoding='utf-8') as f: json.dump({"name": deck_name}, f, indent=4)
-
-    get_deck_id(deck_slug)
-        
+    if len(deck_name) > 120 or len(commander_name) > 200:
+        return False, "Deck or commander name is too long."
+    deck_id = deck_id or new_deck_id()
     try:
-        repo.git.add(A=True)
-        repo.index.commit("Initial commit: Create deck and add commander")
-    except Exception: pass
-        
-    return True, f"Successfully created deck '{deck_name}'!"
+        response = requests.get(f"{SCRYFALL_API_BASE}/cards/named", params={'fuzzy': commander_name},
+                                headers={'User-Agent': SCRYFALL_USER_AGENT, 'Accept': 'application/json'},
+                                timeout=10)
+        if response.status_code == 404:
+            return False, f"Could not find commander '{commander_name}' on Scryfall."
+        response.raise_for_status()
+        data = response.json()
+        card_line = f"1 {data['name']} ({data['set'].upper()}) {data['collector_number']}\n"
+    except (requests.RequestException, ValueError, KeyError):
+        return False, "Could not load commander data. Try again."
+    return _save_new_deck(deck_name, deck_id, card_line, 'Initial commit: Create deck and add commander')
+
+
+def _save_new_deck(deck_name, deck_id, contents, commit_message):
+    if not is_deck_id(deck_id):
+        return False, "Invalid deck ID."
+    destination = Path(DECK_REPO_PATH) / deck_id
+    if destination.exists() or destination.is_symlink():
+        return False, "A deck with that ID already exists."
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix='.new-deck-', dir=DECK_REPO_PATH) as temporary:
+            path = Path(temporary) / 'repo'
+            repo = git_manager.git.Repo.init(path, initial_branch='main')
+            with repo.config_writer() as config:
+                config.set_value('user', 'name', 'Git Deck Manager')
+                config.set_value('user', 'email', 'deck-manager@localhost')
+            (path / 'deck.txt').write_text(contents, encoding='utf-8')
+            (path / 'meta.json').write_text(json.dumps({'name': deck_name}, indent=4), encoding='utf-8')
+            repo.index.add(['deck.txt', 'meta.json'])
+            repo.index.commit(commit_message)
+            path.rename(destination)
+    except (OSError, git_manager.git.GitError):
+        return False, "Unable to initialize the deck repository."
+    return True, f"Saved deck '{deck_name}'."
 
 def get_card_autocomplete(query):
     if not query or len(query) < 3: return []
@@ -453,34 +466,10 @@ def import_deck(deck_name, contents):
     if not contents or not deck_name:
         return False, "Deck name and file contents are required."
     
-    deck_slug = _slugify(deck_name)
-    if not deck_slug: return False, "Invalid deck name format."
-        
-    deck_path = os.path.join(DECK_REPO_PATH, deck_slug)
-    if os.path.exists(deck_path): return False, f"A deck slug '{deck_slug}' already exists."
-        
-    os.makedirs(deck_path, exist_ok=True)
-    repo = git_manager.init_deck_repo(deck_path)
-    if not repo: return False, "Failed to initialize Git repository."
-        
     try:
-        content_type, content_string = contents.split(',')
+        _, content_string = contents.split(',', 1)
         decoded = base64.b64decode(content_string).decode('utf-8')
-    except Exception as e:
-        return False, f"Failed to decode uploaded file: {str(e)}"
-        
-    deck_file_path = os.path.join(deck_path, "deck.txt")
-    with open(deck_file_path, 'w', encoding='utf-8') as f: f.write(decoded)
-        
-    meta_file_path = os.path.join(deck_path, "meta.json")
-    with open(meta_file_path, 'w', encoding='utf-8') as f: json.dump({"name": deck_name}, f, indent=4)
-
-    get_deck_id(deck_slug)
-        
-    try:
-        repo.git.add(A=True)
-        repo.index.commit("Initial commit: Import deck from file")
-    except Exception: pass
-        
-    return True, f"Successfully imported deck '{deck_name}'!"
+    except (ValueError, TypeError):
+        return False, "Failed to decode uploaded deck."
+    return _save_new_deck(deck_name, new_deck_id(), decoded, 'Initial commit: Import deck from file')
 
