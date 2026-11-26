@@ -5,3 +5,5 @@ digest.txt
 diff.txt
 cache.json
 .mtg-volume/
+/build/
+/release/

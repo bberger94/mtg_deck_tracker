@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import uuid
 from urllib.parse import unquote
@@ -12,7 +13,7 @@ from components import layout
 from components.git_graph import build_commit_graph
 
 # Initialize Dash with a clean Bootstrap theme (LUX)
-app = dash.Dash(__name__, external_stylesheets=[dbc.themes.LUX])
+app = dash.Dash(__name__, external_stylesheets=[] if getattr(sys, 'frozen', False) else [dbc.themes.LUX])
 
 # The library is the entry point; no deck is selected until a deck route opens.
 app.layout = layout.build_app_layout(deck_manager.get_deck_catalog())

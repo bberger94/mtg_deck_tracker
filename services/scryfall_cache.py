@@ -5,7 +5,7 @@ import requests
 from urllib.parse import quote, urlencode
 from config import SCRYFALL_API_BASE, SCRYFALL_DELAY, SCRYFALL_USER_AGENT
 
-CACHE_FILE = "cache.json"
+CACHE_FILE = os.getenv("MTG_CARD_CACHE", "cache.json")
 
 def load_cache():
     if os.path.exists(CACHE_FILE):
