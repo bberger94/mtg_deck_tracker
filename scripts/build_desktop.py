@@ -33,6 +33,7 @@ def main():
         '--workpath', str(staging / 'work'), '--specpath', str(staging),
         '--paths', str(ROOT), '--collect-data', 'dash',
         '--collect-data', 'dash_bootstrap_components', '--copy-metadata', 'dash',
+        '--hidden-import', 'tzdata',
         '--add-data', f'{ROOT / "assets"}:assets',
         '--add-data', f'{theme}:assets',
         '--add-data', f'{git_runtime}:git-runtime',
@@ -50,7 +51,16 @@ def main():
         bundle = dist / NAME
         executable = bundle / (NAME + '.exe' if sys.platform == 'win32' else NAME)
     flags = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
-    subprocess.run([str(executable), '--check'], cwd=staging, check=True, timeout=90, **flags)
+    check_log = staging / 'desktop-check.log'
+    check_log.unlink(missing_ok=True)
+    try:
+        subprocess.run([str(executable), '--check', str(check_log)],
+                       cwd=staging, check=True, timeout=90, **flags)
+    finally:
+        if check_log.is_file():
+            print(check_log.read_text(encoding='utf-8', errors='replace'), end='', flush=True)
+        else:
+            print('The packaged executable did not reach the smoke check.', flush=True)
 
     output = ROOT / 'release'
     output.mkdir(exist_ok=True)

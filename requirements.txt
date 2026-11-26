@@ -37,6 +37,7 @@ setuptools==84.0.0
 smmap==5.0.3
 starlette==1.6.0
 tiktoken==0.14.0
+tzdata==2026.6
 typing-inspection==0.4.4
 typing_extensions==4.16.0
 urllib3==2.7.0

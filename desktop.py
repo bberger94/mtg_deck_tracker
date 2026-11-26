@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import sys
+import traceback
 import webbrowser
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -105,9 +106,11 @@ def check_installation():
     """Exercise the packaged server and Git executable without opening a GUI."""
     with TemporaryDirectory() as directory:
         root = Path(directory)
+        print('Starting the packaged application', flush=True)
         running = LocalApp(root, root)
         try:
             from app import deck_manager, git_manager
+            print(f'Checking repository operations with {git_manager.git.Git().version()}', flush=True)
             deck_id = deck_manager.new_deck_id()
             ok, message = deck_manager._save_new_deck(
                 'Desktop check', deck_id, '1 Sol Ring (TST) 1\n', 'Desktop check')
@@ -121,15 +124,33 @@ def check_installation():
             preview = git_manager.preview_merge(root / deck_id, 'desktop-check', 'main')
             if not preview.get('can_merge'):
                 raise RuntimeError(f'Bundled Git could not preview a merge: {preview}')
+            running.change_folder(root)
             endpoints = ['/', '/_dash-layout', '/assets/styles.css']
             if getattr(sys, 'frozen', False):
                 endpoints.append('/assets/00-bootstrap.min.css')
             for endpoint in endpoints:
+                print(f'Checking {endpoint}', flush=True)
                 with urlopen(running.url + endpoint, timeout=10) as response:
                     if response.status != 200:
                         raise RuntimeError(f'App could not serve {endpoint}')
+                    if endpoint == '/_dash-layout' and b'Desktop check' not in response.read():
+                        raise RuntimeError('The deck library did not render the test repository')
         finally:
             running.close()
+
+
+def run_check(log_path):
+    # A traceback escaping a Windows GUI entry point can open a modal dialog.
+    from contextlib import redirect_stderr, redirect_stdout
+
+    with open(log_path, 'w', encoding='utf-8', buffering=1) as log:
+        with redirect_stdout(log), redirect_stderr(log):
+            try:
+                check_installation()
+            except BaseException:
+                traceback.print_exc()
+                return 1
+    return 0
 
 
 def main():
@@ -206,7 +227,15 @@ def main():
 
 
 if __name__ == '__main__':
-    if '--check' in sys.argv:
-        check_installation()
+    if len(sys.argv) == 3 and sys.argv[1] == '--check':
+        raise SystemExit(run_check(sys.argv[2]))
+    elif sys.stdout is None or sys.stderr is None:
+        # The Windows windowed bootloader leaves these streams unset.
+        data = data_directory()
+        data.mkdir(parents=True, exist_ok=True)
+        with (data / 'desktop.log').open('a', encoding='utf-8', buffering=1) as log:
+            sys.stdout = sys.stdout or log
+            sys.stderr = sys.stderr or log
+            main()
     else:
         main()
