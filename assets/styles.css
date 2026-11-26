@@ -413,6 +413,7 @@ body:has(.modal.show) .modal { padding-top: calc(var(--status-height, 0px) + 12p
 .back-to-decks { color: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; }
 .back-to-decks:hover { text-decoration: underline; text-underline-offset: 3px; }
 .breadcrumb-divider { color: var(--muted); }
+.plaintext-deck { display: block; width: 100%; height: min(52vh, 480px); min-height: 180px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-muted); color: var(--ink); font-family: ui-monospace, monospace; font-size: 13px; line-height: 1.6; resize: vertical; white-space: pre; }
 .deck-branch { color: var(--accent); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
 #current-deck-name { margin: 0; color: var(--ink); font-size: 14px; line-height: 1.4; font-weight: 600; letter-spacing: normal; text-transform: none; overflow-wrap: anywhere; }
 .shop-decklist-link { margin-left: auto; color: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; }

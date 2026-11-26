@@ -48,6 +48,30 @@ def refresh_uncommitted_shopping(deck_display, selected_deck):
     return url, 'false' if url else 'true', 0 if url else -1
 
 
+@app.callback(
+    Output('plaintext-modal', 'is_open'),
+    Output('plaintext-deck', 'value'),
+    Output('copy-plaintext', 'content'),
+    Output('plaintext-error', 'children'),
+    Input('open-plaintext-btn', 'n_clicks'),
+    Input('close-plaintext-btn', 'n_clicks'),
+    Input('selected-deck', 'data'),
+    Input('deck-display', 'children'),
+    State('plaintext-modal', 'is_open'),
+)
+def show_plaintext_deck(open_clicks, close_clicks, selected_deck, deck_display, is_open):
+    if not selected_deck or ctx.triggered_id in ('close-plaintext-btn', 'selected-deck'):
+        return False, '', '', ''
+    if ctx.triggered_id != 'open-plaintext-btn' and not is_open:
+        return False, '', '', ''
+    try:
+        with open(os.path.join(DECK_REPO_PATH, selected_deck, 'deck.txt'), encoding='utf-8') as file:
+            text = file.read()
+        return True, text, text, ''
+    except OSError:
+        return True, '', '', 'Unable to read this decklist.'
+
+
 def make_notice(message, success=None, notify=True):
     return {'message': message, 'success': success, 'notify': notify, 'token': uuid.uuid4().hex}
 

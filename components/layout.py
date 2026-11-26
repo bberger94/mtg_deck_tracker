@@ -119,6 +119,7 @@ def build_app_layout(catalog, available_branches=()):
                     children=[
                         dbc.DropdownMenuItem("Bulk Add Cards", id="open-bulk-add-modal-btn", n_clicks=0),
                         dbc.DropdownMenuItem("Set Commander", id="open-set-cmdr-modal-btn", n_clicks=0),
+                        dbc.DropdownMenuItem('View plaintext', id='open-plaintext-btn', n_clicks=0),
                         dbc.DropdownMenuItem(divider=True),
                         dbc.DropdownMenuItem("Remove all cards", id="menu-remove-all", n_clicks=0, className="text-danger fw-bold"),
                     ],
@@ -145,6 +146,22 @@ def build_app_layout(catalog, available_branches=()):
             ], className='deck-shopping-actions'),
         ], id='deck-navigation', className='deck-navigation', hidden=True,
             **{'aria-label': 'Deck navigation'}),
+
+        dbc.Modal([
+            dbc.ModalHeader(dbc.ModalTitle('Plaintext deck')),
+            dbc.ModalBody([
+                html.P('Current branch decklist, including uncommitted changes.', className='git-help'),
+                html.P(id='plaintext-error', className='git-help', role='status'),
+                html.Label('Plaintext decklist', htmlFor='plaintext-deck', className='visually-hidden'),
+                dcc.Textarea(id='plaintext-deck', value='', readOnly=True,
+                             className='plaintext-deck'),
+            ]),
+            dbc.ModalFooter([
+                html.Span('Copy decklist'),
+                dcc.Clipboard(id='copy-plaintext', content='', title='Copy decklist'),
+                dbc.Button('Close', id='close-plaintext-btn', color='secondary', n_clicks=0),
+            ]),
+        ], id='plaintext-modal', is_open=False, size='lg'),
 
         dbc.Modal([
             dbc.ModalHeader(dbc.ModalTitle('History'), close_button=False),
