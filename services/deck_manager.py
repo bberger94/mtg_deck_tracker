@@ -1,5 +1,6 @@
 import os
 import json
+import logging
 import re
 import requests
 import base64
@@ -439,16 +440,18 @@ def _save_new_deck(deck_name, deck_id, contents, commit_message):
         destination.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix='.new-deck-', dir=DECK_REPO_PATH) as temporary:
             path = Path(temporary) / 'repo'
-            repo = git_manager.git.Repo.init(path, initial_branch='main')
-            with repo.config_writer() as config:
-                config.set_value('user', 'name', 'Git Deck Manager')
-                config.set_value('user', 'email', 'deck-manager@localhost')
-            (path / 'deck.txt').write_text(contents, encoding='utf-8')
-            (path / 'meta.json').write_text(json.dumps({'name': deck_name}, indent=4), encoding='utf-8')
-            repo.index.add(['deck.txt', 'meta.json'])
-            repo.index.commit(commit_message)
+            with git_manager.git.Repo.init(path, initial_branch='main') as repo:
+                with repo.config_writer() as config:
+                    config.set_value('user', 'name', 'Git Deck Manager')
+                    config.set_value('user', 'email', 'deck-manager@localhost')
+                (path / 'deck.txt').write_text(contents, encoding='utf-8')
+                (path / 'meta.json').write_text(json.dumps({'name': deck_name}, indent=4), encoding='utf-8')
+                repo.index.add(['deck.txt', 'meta.json'])
+                repo.index.commit(commit_message)
+            # GitPython can keep a Git subprocess open with this directory as its cwd.
             path.rename(destination)
     except (OSError, git_manager.git.GitError):
+        logging.getLogger(__name__).exception('Could not initialize deck %s', deck_id)
         return False, "Unable to initialize the deck repository."
     return True, f"Saved deck '{deck_name}'."
 

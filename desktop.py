@@ -116,11 +116,11 @@ def check_installation():
                 'Desktop check', deck_id, '1 Sol Ring (TST) 1\n', 'Desktop check')
             if not ok:
                 raise RuntimeError(message)
-            repo = git_manager.get_deck_repo(root / deck_id)
-            repo.git.checkout('-b', 'desktop-check')
-            (root / deck_id / 'deck.txt').write_text('2 Sol Ring (TST) 1\n', encoding='utf-8')
-            repo.index.add(['deck.txt'])
-            repo.index.commit('Add a card')
+            with git_manager.get_deck_repo(root / deck_id) as repo:
+                repo.git.checkout('-b', 'desktop-check')
+                (root / deck_id / 'deck.txt').write_text('2 Sol Ring (TST) 1\n', encoding='utf-8')
+                repo.index.add(['deck.txt'])
+                repo.index.commit('Add a card')
             preview = git_manager.preview_merge(root / deck_id, 'desktop-check', 'main')
             if not preview.get('can_merge'):
                 raise RuntimeError(f'Bundled Git could not preview a merge: {preview}')
