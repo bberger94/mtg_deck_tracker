@@ -36,7 +36,8 @@ def get_active_branch(deck_path):
     repo = get_deck_repo(deck_path)
     if not repo:
         return "unknown"
-    return "HEAD (detached)" if repo.head.is_detached else repo.active_branch.name
+    with repo:
+        return "HEAD (detached)" if repo.head.is_detached else repo.active_branch.name
 
 
 def create_branch(deck_path, branch_name):
@@ -155,12 +156,13 @@ def get_committed_deck(deck_file_path):
     repo = get_deck_repo(os.path.dirname(deck_file_path))
     if not repo:
         return None
-    if not repo.head.is_valid():
-        return ''
-    try:
-        return (repo.head.commit.tree / os.path.basename(deck_file_path)).data_stream.read().decode('utf-8')
-    except KeyError:
-        return ''  # The working deck file has not been committed yet.
+    with repo:
+        if not repo.head.is_valid():
+            return ''
+        try:
+            return (repo.head.commit.tree / os.path.basename(deck_file_path)).data_stream.read().decode('utf-8')
+        except KeyError:
+            return ''  # The working deck file has not been committed yet.
 
 
 def get_commit_graph(deck_path, limit=100):
@@ -208,12 +210,12 @@ def preview_merge(deck_path, source, target):
     repo = get_deck_repo(deck_path)
     if not repo:
         return {'ok': False, 'message': 'Not a Git repository.'}
-    branches = {branch.name: branch for branch in repo.branches}
-    if source not in branches or target not in branches:
-        return {'ok': False, 'message': 'Select existing source and target branches.'}
-    if source == target:
-        return {'ok': False, 'message': 'Source and target must be different branches.'}
     try:
+        branches = {branch.name: branch for branch in repo.branches}
+        if source not in branches or target not in branches:
+            return {'ok': False, 'message': 'Select existing source and target branches.'}
+        if source == target:
+            return {'ok': False, 'message': 'Source and target must be different branches.'}
         source_sha, target_sha = branches[source].commit.hexsha, branches[target].commit.hexsha
         tree_sha = repo.git.merge_tree('--write-tree', target_sha, source_sha).splitlines()[0]
         tree = repo.tree(tree_sha)
@@ -255,6 +257,8 @@ def preview_merge(deck_path, source, target):
         return {'ok': False, 'mode': 'merge', 'message': message}
     except (ValueError, UnicodeError) as exc:
         return {'ok': False, 'message': f'Unable to preview merge: {exc}'}
+    finally:
+        repo.close()
 
 
 def _merge_operation_active(repo):

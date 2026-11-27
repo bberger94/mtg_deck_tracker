@@ -151,6 +151,7 @@ def get_deck_catalog(slugs=None):
                 name = json.load(file).get('name') or slug
         except (OSError, ValueError, AttributeError):
             pass
+        repo = None
         try:
             cards = parser.parse_deck(os.path.join(path, 'deck.txt'))['mainboard']
             commander = cards[0] if cards else None
@@ -190,6 +191,9 @@ def get_deck_catalog(slugs=None):
             decks.append({'id': deck_id, 'slug': slug, 'name': str(name), 'commander': 'Unable to read deck',
                           'count': None, 'image': '', 'branch': None, 'dirty': False,
                           'error': str(exc)})
+        finally:
+            if repo is not None:
+                repo.close()
     return sorted(decks, key=lambda deck: (deck['name'].casefold(), deck['slug']))
 
 
